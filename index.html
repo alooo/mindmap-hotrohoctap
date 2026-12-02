@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>MindPath AI — Trợ lý Sơ đồ Tư duy &amp; Lộ trình Ôn thi Cá nhân hóa</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="antialiased overflow-x-hidden">
+    <div id="root">
+      <!-- Static App Shell Skeleton (0.1s Instant Render) -->
+      <div
+        id="mp-boot-shell"
+        style="height:100vh;display:flex;background:#f7f3ea;color:#1c2822;font-family:Inter,system-ui,sans-serif;"
+      >
+        <aside
+          style="width:240px;border-right:1px solid #e4dac8;background:#fffdf9;padding:16px;display:flex;flex-direction:column;gap:12px;"
+        >
+          <div style="font-weight:700;font-size:15px;color:#226b4f;">MindPath AI</div>
+          <div style="height:36px;border-radius:10px;background:#e6f2ec;"></div>
+          <div style="height:36px;border-radius:10px;background:#efe8d8;opacity:0.6;"></div>
+          <div style="height:36px;border-radius:10px;background:#efe8d8;opacity:0.6;"></div>
+          <div style="height:36px;border-radius:10px;background:#efe8d8;opacity:0.6;"></div>
+        </aside>
+        <div style="flex:1;display:flex;flex-direction:column;">
+          <header
+            style="height:56px;border-bottom:1px solid #e4dac8;background:#fffdf9;display:flex;align-items:center;padding:0 20px;font-size:13px;font-weight:600;"
+          >
+            Đang khởi động MindPath AI...
+          </header>
+          <div style="flex:1;padding:24px;"></div>
+        </div>
+      </div>
+      <style>
+        @media (max-width: 767px) {
+          #mp-boot-shell aside { display: none !important; }
+        }
+      </style>
+      <script>
+        try {
+          var t = localStorage.getItem('mindpath_theme_v3');
+          if (t === 'dark' || t === 'paper-dark') {
+            var s = document.getElementById('mp-boot-shell');
+            if (s) { s.style.background = '#141b17'; s.style.color = '#ece7db'; }
+          }
+        } catch (e) {}
+      </script>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
