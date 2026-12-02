@@ -492,7 +492,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                   type="text"
                   value={subjectHint}
                   onChange={(e) => setSubjectHint(e.target.value)}
-                  placeholder="VD: Toán học 9, KHTN 9..."
+                  placeholder="VD: Toán học, Vật lí, Lịch sử..."
                   className="w-full px-3 py-2 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] text-sm text-[var(--mp-text)] focus:outline-none focus:border-[var(--mp-accent)]"
                 />
               </div>
