@@ -9,6 +9,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { resolveImageMimeType, stripDataUrlPrefix } from '../utils/fileProcessor';
+import { getChatApiUrl } from '../utils/apiEndpoint';
 import { batchTranslateTexts, getCachedTranslation } from '../services/translationService';
 
 interface StudyBotDrawerProps {
@@ -154,7 +155,7 @@ async function callBackendChatStream(
   };
 
   try {
-    const res = await fetch('/api/chat', {
+    const res = await fetch(getChatApiUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

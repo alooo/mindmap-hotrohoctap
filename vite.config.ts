@@ -77,6 +77,7 @@ function localApiChatPlugin(mode: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
+  base: './',
   plugins: [react(), tailwindcss(), localApiChatPlugin(mode)],
   server: {
     allowedHosts: true,

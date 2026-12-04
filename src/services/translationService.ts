@@ -1,5 +1,6 @@
 import { NavTab, StudyDeck } from '../types';
 import { AppLang } from '../utils/i18n';
+import { getChatApiUrl } from '../utils/apiEndpoint';
 
 const TRANS_CACHE_KEY = 'mindpath_trans_cache_v2';
 const MAX_CACHE_ENTRIES = 2400;
@@ -285,7 +286,7 @@ async function callTranslateChunk(
   ].join('\n');
 
   try {
-    const res = await fetch('/api/chat', {
+    const res = await fetch(getChatApiUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,

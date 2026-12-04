@@ -1,6 +1,7 @@
 import { Branch, ProcessedImage, QuestionDifficulty, QuizQuestion } from '../types';
 import { clampMastery } from '../utils/spacedRepetition';
 import { stripDataUrlPrefix } from '../utils/fileProcessor';
+import { getChatApiUrl } from '../utils/apiEndpoint';
 import { AppLang } from '../utils/i18n';
 
 interface RawBranch {
@@ -80,7 +81,7 @@ async function executeWithFailover<T>(params: {
     .filter((item) => item.data.length > 0);
 
   const res = await fetchWithTimeout(
-    '/api/chat',
+    getChatApiUrl(),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
