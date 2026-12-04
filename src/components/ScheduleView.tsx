@@ -11,12 +11,14 @@ import {
   getMasteryStyle,
   getTodayDateStr,
 } from '../utils/spacedRepetition';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 import { MathText } from './MathText';
 import { ExamDatePicker } from './ExamDatePicker';
 
 interface ScheduleViewProps {
   deck: StudyDeck;
   theme: ThemeMode;
+  lang?: AppLang;
   isMobileLayout: boolean;
   onUpdateExamDate: (newDate: string) => void;
   onUpdateBranch: (branchId: string, patch: Partial<Branch>) => void;
@@ -29,6 +31,7 @@ interface ScheduleViewProps {
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   deck,
   theme,
+  lang = 'vi',
   isMobileLayout,
   onUpdateExamDate,
   onUpdateBranch,
@@ -37,6 +40,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onOpenMindMap,
   onNotify,
 }) => {
+  const t = UI_TEXT[lang];
   const daysLeft = getDaysUntil(deck.examDate);
   const avgMastery = calculateAvgMastery(deck.branches);
   const todayStr = getTodayDateStr();
@@ -57,10 +61,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const patch = applySelfRating(branch, rating, deck.examDate);
     onUpdateBranch(branch.id, patch);
 
-    const ratingLabel = rating === 'hard' ? 'Khó' : rating === 'medium' ? 'Vừa' : 'Vững';
+    const ratingLabel = rating === 'hard' ? t.hard : rating === 'medium' ? t.medium : t.solidBtn;
     const nextDays = patch.nextReviewDays ?? branch.nextReviewDays;
     const compressedNote = patch.compressedByExam
-      ? ' (Đã nén lịch theo ngày thi)'
+      ? ` (${t.compressedBadge})`
       : '';
 
     onAppendLog({
@@ -69,16 +73,25 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       branchId: branch.id,
       branchName: branch.name,
       type: patch.compressedByExam ? 'exam_compressed' : 'self_rated',
-      message: `Tự đánh giá "${ratingLabel}": độ vững ${patch.mastery}%, hẹn ôn ${
-        nextDays === 0 ? 'Hôm nay' : `sau ${nextDays} ngày`
-      }${compressedNote}.`,
+      message:
+        lang === 'en'
+          ? `Self-rated "${ratingLabel}": mastery ${patch.mastery}%, next review ${
+              nextDays === 0 ? 'Today' : `in ${nextDays} days`
+            }${compressedNote}.`
+          : `Tự đánh giá "${ratingLabel}": độ vững ${patch.mastery}%, hẹn ôn ${
+              nextDays === 0 ? 'Hôm nay' : `sau ${nextDays} ngày`
+            }${compressedNote}.`,
     });
 
     onNotify(
       rating === 'hard' ? 'warning' : 'success',
-      `Đã cập nhật "${branch.name}" (${patch.mastery}%) — ${
-        nextDays === 0 ? 'Giữ ở lịch Hôm nay' : `Ôn lại sau ${nextDays} ngày`
-      }${compressedNote}`
+      lang === 'en'
+        ? `Updated "${branch.name}" (${patch.mastery}%) — ${
+            nextDays === 0 ? 'Kept for Today' : `Review in ${nextDays} days`
+          }${compressedNote}`
+        : `Đã cập nhật "${branch.name}" (${patch.mastery}%) — ${
+            nextDays === 0 ? 'Giữ ở lịch Hôm nay' : `Ôn lại sau ${nextDays} ngày`
+          }${compressedNote}`
     );
   };
 
@@ -108,26 +121,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
   return (
     <div className={`mx-auto p-4 ${isMobileLayout ? 'pb-24' : 'md:p-6 max-w-5xl pb-10'} space-y-5`}>
-      {/* Top 2 Summary Cards */}
-      <div className={`grid gap-4 ${isMobileLayout ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+      {/* Top 2 Summary Cards (auto-fit prevents vertical text squishing) */}
+      <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(260px,1fr))]">
         <div className="bg-[var(--mp-card)] border border-[var(--mp-border)] rounded-2xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-[var(--mp-muted)]">
-              Đếm ngược ngày thi mục tiêu
+              {t.examCountdown}
             </span>
             <Calendar className="w-4 h-4 text-[var(--mp-accent)]" />
           </div>
           <div className="mt-3">
             <div className="text-xl font-bold text-[var(--mp-text)]">
               {daysLeft > 0
-                ? `Còn ${daysLeft} ngày đến kỳ thi`
+                ? lang === 'en'
+                  ? `${daysLeft} ${t.daysLeftSuffix}`
+                  : `${t.daysLeftPrefix} ${daysLeft} ${t.daysLeftSuffix}`
                 : daysLeft === 0
-                  ? 'Hôm nay là ngày thi!'
-                  : 'Đã qua ngày thi mục tiêu'}
+                  ? t.examToday
+                  : t.examPassed}
             </div>
             <div className="mt-2.5 space-y-2.5">
               <ExamDatePicker
                 value={deck.examDate}
+                lang={lang}
                 onChange={(newDate) => onUpdateExamDate(newDate)}
               />
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -135,23 +151,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   type="button"
                   onClick={() => {
                     exportScheduleToIcs(deck);
-                    onNotify('success', 'Đã tải file Lich-on-tap-MindPath.ics');
+                    onNotify('success', t.downloadedIcsToast);
                   }}
                   className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] text-[11px] font-semibold text-[var(--mp-text)] inline-flex items-center gap-1.5"
                 >
                   <CalendarPlus className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-                  Thêm vào Lịch (.ics)
+                  {t.addIcs}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     exportScheduleToCsv(deck);
-                    onNotify('success', 'Đã tải file Lo-trinh-on-tap.csv');
+                    onNotify('success', t.downloadedCsvToast);
                   }}
                   className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] text-[11px] font-semibold text-[var(--mp-text)] inline-flex items-center gap-1.5"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-                  Xuất bảng Excel (.csv)
+                  {t.exportCsv}
                 </button>
               </div>
             </div>
@@ -161,7 +177,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         <div className="bg-[var(--mp-card)] border border-[var(--mp-border)] rounded-2xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wide text-[var(--mp-muted)]">
-              Độ vững trung bình thực tế
+              {t.avgMasteryTitle}
             </span>
             <span className="text-base font-bold text-[var(--mp-accent)]">{avgMastery}%</span>
           </div>
@@ -187,15 +203,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--mp-muted)]">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--mp-ok)]" />
-                Đã vững (≥80%): {masteredCount}
+                {t.legendSolid}: {masteredCount}
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--mp-warn)]" />
-                Đang nhớ (55–79%): {learningCount}
+                {t.legendLearning}: {learningCount}
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--mp-danger)]" />
-                Yếu (&lt;55%): {weakCount}
+                {t.legendWeak}: {weakCount}
               </span>
             </div>
           </div>
@@ -208,17 +224,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-[var(--mp-accent)]" />
             <h2 className="text-sm font-bold text-[var(--mp-text)]">
-              Biểu đồ Đường cong Trí nhớ động (theo độ vững {avgMastery}%)
+              {t.retentionTitle} ({avgMastery}%)
             </h2>
           </div>
           <div className="flex items-center gap-3 text-[11px]">
             <span className="flex items-center gap-1.5 font-semibold text-[var(--mp-accent)]">
               <span className="w-3 h-0.5 bg-[var(--mp-accent)] inline-block" />
-              Ôn với MindPath AI
+              {t.withMindPath}
             </span>
             <span className="flex items-center gap-1.5 text-[var(--mp-danger)]">
               <span className="w-3 h-0.5 border-t-2 border-dashed border-[var(--mp-danger)] inline-block" />
-              Không ôn tập
+              {t.noReview}
             </span>
           </div>
         </div>
@@ -228,7 +244,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             viewBox={`0 0 ${svgW} ${svgH}`}
             className="w-full h-auto min-w-[320px] max-h-[210px]"
             role="img"
-            aria-label="Biểu đồ đường cong trí nhớ Ebbinghaus"
+            aria-label={t.retentionAria}
           >
             {/* Horizontal grid lines */}
             {[25, 50, 75, 100].map((pct) => (
@@ -273,7 +289,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   fontSize="9"
                   fill="var(--mp-muted)"
                 >
-                  {d === 0 ? 'Hôm nay' : `N+${d}`}
+                  {d === 0 ? t.axisToday : `${t.axisDayPrefix}${d}`}
                 </text>
               </g>
             ))}
@@ -319,16 +335,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
 
         <p className="text-[11px] text-[var(--mp-muted)] leading-relaxed">
-          Đường cong màu xanh tự động nâng lên theo thời gian thực mỗi khi bạn làm đúng trắc nghiệm hoặc tự đánh giá vững.
-          Dự kiến duy trì sau 14 ngày:{' '}
+          {t.retentionCaption1}{' '}
           <strong className="text-[var(--mp-accent)]">
             {curvePoints[curvePoints.length - 1]?.withMindPath}%
           </strong>{' '}
-          (so với{' '}
+          ({t.retentionCaptionVs}{' '}
           <strong className="text-[var(--mp-danger)]">
             {curvePoints[curvePoints.length - 1]?.unreviewed}%
           </strong>{' '}
-          nếu không ôn tập).
+          {t.retentionCaptionEnd}).
         </p>
       </div>
 
@@ -337,7 +352,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         <div className="px-5 py-4 border-b border-[var(--mp-border)] flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-[var(--mp-text)]">
-              Cần ôn Hôm nay ({dueToday.length})
+              {t.dueTodayTitle} ({dueToday.length})
             </h2>
           </div>
           <button
@@ -345,7 +360,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             onClick={onOpenMindMap}
             className="text-xs font-semibold text-[var(--mp-accent)] hover:underline shrink-0"
           >
-            Mở Sơ đồ
+            {t.openMap}
           </button>
         </div>
 
@@ -353,13 +368,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="p-8 text-center">
             <CheckCircle2 className="w-8 h-8 text-[var(--mp-ok)] mx-auto mb-2" />
             <p className="text-sm font-semibold text-[var(--mp-text)]">
-              Tuyệt vời! Bạn đã xử lý xong toàn bộ nhánh cần ôn hôm nay.
+              {t.allDoneToday}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-[var(--mp-border)]">
             {dueToday.map((branch) => {
-              const style = getMasteryStyle(branch.mastery, theme);
+              const style = getMasteryStyle(branch.mastery, theme, lang);
               return (
                 <div
                   key={branch.id}
@@ -393,28 +408,28 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       onClick={() => handleSelfRate(branch, 'hard')}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-danger)]/35 bg-[var(--mp-danger-soft)] text-[var(--mp-danger)] text-[11px] font-semibold hover:opacity-90"
                     >
-                      Khó
+                      {t.hard}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSelfRate(branch, 'medium')}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-warn)]/35 bg-[var(--mp-warn-soft)] text-[var(--mp-warn)] text-[11px] font-semibold hover:opacity-90"
                     >
-                      Vừa
+                      {t.medium}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSelfRate(branch, 'solid')}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-ok)]/35 bg-[var(--mp-ok-soft)] text-[var(--mp-ok)] text-[11px] font-semibold hover:opacity-90"
                     >
-                      Vững
+                      {t.solidBtn}
                     </button>
                     <button
                       type="button"
                       onClick={() => onStartReviewBranch(branch.id)}
                       className="px-3 py-1.5 rounded-lg bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-xs font-semibold hover:bg-[var(--mp-accent-hover)] inline-flex items-center gap-1 ml-1"
                     >
-                      <span>Ôn ngay</span>
+                      <span>{t.reviewNow}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -430,12 +445,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         <div className="bg-[var(--mp-card)] border border-[var(--mp-border)] rounded-2xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[var(--mp-border)]">
             <h3 className="text-sm font-bold text-[var(--mp-text)]">
-              Lịch ôn sắp tới ({upcoming.length})
+              {t.upcomingTitle} ({upcoming.length})
             </h3>
           </div>
           <div className="divide-y divide-[var(--mp-border)]">
             {upcoming.map((branch) => {
-              const style = getMasteryStyle(branch.mastery, theme);
+              const style = getMasteryStyle(branch.mastery, theme, lang);
               const nextDate = addDaysToDateStr(todayStr, branch.nextReviewDays);
               return (
                 <div
@@ -458,7 +473,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     </span>
                     {branch.compressedByExam && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--mp-warn-soft)] text-[var(--mp-warn)]">
-                        Đã nén lịch theo ngày thi
+                        {t.compressedBadge}
                       </span>
                     )}
                   </div>
@@ -466,14 +481,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <div className="flex items-center gap-3 shrink-0">
                     <span className="text-[var(--mp-muted)] inline-flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" />
-                      Sau {branch.nextReviewDays} ngày ({nextDate})
+                      {lang === 'en'
+                        ? `In ${branch.nextReviewDays} ${t.daysLater} (${nextDate})`
+                        : `Sau ${branch.nextReviewDays} ${t.daysLater} (${nextDate})`}
                     </span>
                     <button
                       type="button"
                       onClick={() => onStartReviewBranch(branch.id)}
                       className="text-[var(--mp-accent)] font-semibold hover:underline"
                     >
-                      Ôn ngay
+                      {t.reviewNow}
                     </button>
                   </div>
                 </div>

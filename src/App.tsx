@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FileUp,
   Network,
@@ -7,6 +7,8 @@ import {
   Sun,
   Moon,
   User,
+  Bot,
+  Loader2,
 } from 'lucide-react';
 import {
   AdaptiveLogEntry,
@@ -20,13 +22,11 @@ import {
 } from './types';
 import { createSampleDecks } from './data/sampleDecks';
 import {
-  getApiKey,
   loadActiveDeckId,
   loadDecks,
   loadProfile,
   loadTheme,
   saveActiveDeckId,
-  saveApiKey,
   saveDecks,
   saveProfile,
   saveTheme,
@@ -35,6 +35,15 @@ import {
   calculateAvgMastery,
   computeExamAwareInterval,
 } from './utils/spacedRepetition';
+import { AppLang, UI_TEXT, loadAppLang, saveAppLang } from './utils/i18n';
+import {
+  batchTranslateTexts,
+  collectBackgroundStringsForDeck,
+  collectPriorityStringsForTab,
+  getCachedTranslation,
+  setCachedTranslation,
+  translateDeckFromCache,
+} from './services/translationService';
 import { IngestView } from './components/IngestView';
 import { PomodoroWidget } from './components/PomodoroWidget';
 import { ToastContainer } from './components/ToastContainer';
@@ -58,10 +67,13 @@ const ScheduleView = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const StudyBotDrawer = lazy(() =>
+  import('./components/StudyBotDrawer').then((m) => ({ default: m.StudyBotDrawer }))
+);
 
-const TabFallback = () => (
+const TabFallback: React.FC<{ label: string }> = ({ label }) => (
   <div className="flex-1 flex items-center justify-center p-8 text-xs text-[var(--mp-muted)]">
-    Đang tải...
+    {label}
   </div>
 );
 
@@ -78,7 +90,8 @@ export default function App() {
 
   const [profile, setProfile] = useState<StudentProfile>(() => loadProfile());
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
-  const [apiKey, setApiKey] = useState<string>(() => getApiKey());
+  const [lang, setLang] = useState<AppLang>(() => loadAppLang());
+  const t = UI_TEXT[lang];
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -88,15 +101,21 @@ export default function App() {
   const [viewportMobile, setViewportMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [isNarrowForDrawer, setIsNarrowForDrawer] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1100 : false
+  );
   const isMobileLayout = viewportMobile;
 
   const [mapViewMode] = useState<'flow' | 'outline'>('flow');
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [quizTargetBranchId, setQuizTargetBranchId] = useState<string | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showStudyBot, setShowStudyBot] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [transVersion, setTransVersion] = useState(0);
 
   const notify = useCallback(
     (type: ToastMessage['type'], message: string) => {
@@ -110,7 +129,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    const onResize = () => setViewportMobile(window.innerWidth < 768);
+    const onResize = () => {
+      setViewportMobile(window.innerWidth < 768);
+      setIsNarrowForDrawer(window.innerWidth < 1100);
+    };
     let reconnectTimer: number | undefined;
     const onOffline = () => {
       setIsOnline(false);
@@ -147,17 +169,94 @@ export default function App() {
     document.documentElement.classList.toggle('theme-light', theme === 'light');
   }, [theme]);
 
+  useEffect(() => {
+    saveAppLang(lang);
+    document.documentElement.lang = lang;
+  }, [lang]);
+
   const activeDeck = decks.find((d) => d.id === activeDeckId) || decks[0];
 
   useEffect(() => {
     if (activeDeck) saveActiveDeckId(activeDeck.id);
   }, [activeDeck]);
 
-  const avgMastery = calculateAvgMastery(activeDeck.branches);
-  const weakCount = activeDeck.branches.filter((b) => b.mastery < 55).length;
-  const dueCount = activeDeck.branches.filter((b) => b.nextReviewDays === 0).length;
+  // Lazy / Prioritized Translation:
+  // 1. Immediately translate ONLY the currently visible tab (activeTab) + deck dropdown titles
+  // 2. Silently prefetch remaining tabs of activeDeck in background without blocking UI
+  useEffect(() => {
+    const priorityTexts = collectPriorityStringsForTab(activeDeck, decks, activeTab, lang);
+    const uncachedPriority = priorityTexts.filter(
+      (s) => s.trim() && !getCachedTranslation(s, lang)
+    );
+    const bgTexts = collectBackgroundStringsForDeck(activeDeck, lang).filter(
+      (s) => s.trim() && !getCachedTranslation(s, lang)
+    );
+
+    if (uncachedPriority.length === 0 && bgTexts.length === 0) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let bgTimer: number | undefined;
+
+    const run = async () => {
+      if (uncachedPriority.length > 0) {
+        setIsTranslating(true);
+        const res = await batchTranslateTexts({
+          texts: uncachedPriority,
+          targetLang: lang,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setIsTranslating(false);
+
+        if (res.translatedCount > 0) {
+          setTransVersion((v) => v + 1);
+        }
+      }
+
+      // Silent background prefetch for unopened tabs of the active deck
+      const remainingBg = collectBackgroundStringsForDeck(activeDeck, lang).filter(
+        (s) => s.trim() && !getCachedTranslation(s, lang)
+      );
+      if (remainingBg.length > 0 && !controller.signal.aborted) {
+        bgTimer = window.setTimeout(async () => {
+          if (controller.signal.aborted) return;
+          const bgRes = await batchTranslateTexts({
+            texts: remainingBg,
+            targetLang: lang,
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted && bgRes.translatedCount > 0) {
+            setTransVersion((v) => v + 1);
+          }
+        }, 350);
+      }
+    };
+
+    void run();
+
+    return () => {
+      controller.abort();
+      if (bgTimer) window.clearTimeout(bgTimer);
+      setIsTranslating(false);
+    };
+  }, [lang, activeTab, activeDeck, decks]);
+
+  // Non-destructive translated view of decks (original `decks` stays untouched in state & localStorage)
+  const displayDecks = useMemo(() => {
+    void transVersion;
+    return decks.map((d) => translateDeckFromCache(d, lang));
+  }, [decks, lang, transVersion]);
+
+  const displayActiveDeck =
+    displayDecks.find((d) => d.id === activeDeck.id) || displayDecks[0];
+
+  const avgMastery = calculateAvgMastery(displayActiveDeck.branches);
+  const weakCount = displayActiveDeck.branches.filter((b) => b.mastery < 55).length;
+  const dueCount = displayActiveDeck.branches.filter((b) => b.nextReviewDays === 0).length;
   const selectedBranch =
-    activeDeck.branches.find((b) => b.id === selectedBranchId) || null;
+    displayActiveDeck.branches.find((b) => b.id === selectedBranchId) || null;
 
   const updateActiveDeck = (updater: (deck: StudyDeck) => StudyDeck) => {
     setDecks((prev) =>
@@ -170,6 +269,16 @@ export default function App() {
   };
 
   const handleUpdateBranch = (branchId: string, patch: Partial<Branch>) => {
+    // If user edited text fields while viewing in translated mode, keep cache in sync
+    if ((activeDeck.sourceLang || 'vi') !== lang) {
+      if (patch.name) setCachedTranslation(patch.name, lang, patch.name);
+      if (patch.summary) setCachedTranslation(patch.summary, lang, patch.summary);
+      if (patch.tip) setCachedTranslation(patch.tip, lang, patch.tip);
+      if (patch.keyPoints) {
+        patch.keyPoints.forEach((kp) => setCachedTranslation(kp, lang, kp));
+      }
+      setTransVersion((v) => v + 1);
+    }
     updateActiveDeck((deck) => ({
       ...deck,
       branches: deck.branches.map((b) => (b.id === branchId ? { ...b, ...patch } : b)),
@@ -183,7 +292,7 @@ export default function App() {
       questions: deck.questions.filter((q) => q.branchId !== branchId),
     }));
     setSelectedBranchId(null);
-    notify('info', 'Đã xóa nhánh khỏi sơ đồ.');
+    notify('info', t.deletedBranchToast);
   };
 
   const handleAppendLog = (entry: AdaptiveLogEntry) => {
@@ -215,7 +324,10 @@ export default function App() {
           branchId: updatedBranches[0]?.id || 'b-1',
           branchName: deck.subject,
           type: 'exam_compressed',
-          message: `Ngày thi đổi sang ${newDate}: hệ thống đã tự động nén lịch ôn của ${compressedAny} nhánh để kịp ôn trước giờ thi.`,
+          message:
+            lang === 'en'
+              ? `Exam date updated to ${newDate}: automatically compressed review intervals for ${compressedAny} branch(es) to finish before the exam.`
+              : `Ngày thi đổi sang ${newDate}: hệ thống đã tự động nén lịch ôn của ${compressedAny} nhánh để kịp ôn trước giờ thi.`,
         });
       }
 
@@ -226,7 +338,7 @@ export default function App() {
         adaptiveLogs: logs.slice(0, 30),
       };
     });
-    notify('info', `Đã cập nhật ngày thi mục tiêu (${newDate}).`);
+    notify('info', `${t.updatedExamDateToast} (${newDate}).`);
   };
 
   const handleRecordAnswerStats = (isCorrect: boolean, xpEarned: number) => {
@@ -247,8 +359,8 @@ export default function App() {
       xp: prev.xp + 30,
       pomodoroSessions: prev.pomodoroSessions + 1,
     }));
-    notify('success', 'Hoàn thành 1 phiên Pomodoro 25 phút! (+30 XP)');
-  }, [notify]);
+    notify('success', UI_TEXT[lang].pomodoroCompleteToast);
+  }, [notify, lang]);
 
   const handleRestoreSamples = () => {
     const samples = createSampleDecks();
@@ -259,7 +371,7 @@ export default function App() {
     });
     setActiveDeckId(samples[0].id);
     setSelectedBranchId(null);
-    notify('success', 'Đã khôi phục 3 bộ đề cương mẫu (Toán 9, KHTN 9, Lịch sử 9).');
+    notify('success', t.restoredSamplesToast);
   };
 
   const navItems: {
@@ -271,27 +383,27 @@ export default function App() {
   }[] = [
     {
       id: 'ingest',
-      stepTitle: 'Nạp tài liệu',
-      shortLabel: 'Nạp tài liệu',
+      stepTitle: t.navIngest,
+      shortLabel: t.navIngest,
       icon: FileUp,
     },
     {
       id: 'mindmap',
-      stepTitle: 'Sơ đồ tư duy',
-      shortLabel: 'Sơ đồ tư duy',
+      stepTitle: t.navMindmap,
+      shortLabel: t.navMindmap,
       icon: Network,
     },
     {
       id: 'quiz',
-      stepTitle: 'Luyện tập',
-      shortLabel: 'Luyện tập',
+      stepTitle: t.navQuiz,
+      shortLabel: t.navQuiz,
       icon: Target,
       badge: weakCount > 0 ? { count: weakCount, tone: 'danger' } : undefined,
     },
     {
       id: 'schedule',
-      stepTitle: 'Lịch ôn tập',
-      shortLabel: 'Lịch ôn tập',
+      stepTitle: t.navSchedule,
+      shortLabel: t.navSchedule,
       icon: CalendarClock,
       badge: dueCount > 0 ? { count: dueCount, tone: 'ok' } : undefined,
     },
@@ -307,7 +419,7 @@ export default function App() {
               MindPath AI
             </div>
             <div className="text-[11px] text-[var(--mp-muted)]">
-              Sơ đồ Tư duy &amp; Lộ trình Ôn thi
+              {t.appSubtitle}
             </div>
           </div>
 
@@ -354,9 +466,10 @@ export default function App() {
             <PomodoroWidget
               xp={profile.xp}
               avgMastery={avgMastery}
+              lang={lang}
               onCompleteSession={handleCompletePomodoro}
               onLevelUp={(lvl) =>
-                notify('success', `Chúc mừng! Bạn đã lên Cấp ${lvl}!`)
+                notify('success', `${t.levelPrefix} ${lvl}!`)
               }
             />
           </div>
@@ -368,8 +481,8 @@ export default function App() {
         <header className="print:hidden h-14 px-3.5 md:px-5 bg-[var(--mp-card)] border-b border-[var(--mp-border)] flex items-center justify-between gap-2 min-w-0 shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <select
-              aria-label="Chọn bộ đề cương"
-              value={activeDeck.id}
+              aria-label={t.selectDeckAria}
+              value={displayActiveDeck.id}
               onChange={(e) => {
                 setActiveDeckId(e.target.value);
                 setSelectedBranchId(null);
@@ -377,30 +490,57 @@ export default function App() {
               }}
               className="font-bold text-xs sm:text-sm text-[var(--mp-text)] bg-[var(--mp-bg)] border border-[var(--mp-border)] rounded-xl px-2.5 py-1.5 min-w-0 flex-1 max-w-[320px] truncate focus:outline-none focus:border-[var(--mp-accent)] cursor-pointer"
             >
-              {decks.map((d) => (
+              {displayDecks.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.title}
                 </option>
               ))}
             </select>
+            {isTranslating && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--mp-accent-soft)] text-[var(--mp-accent)] text-[11px] font-semibold shrink-0">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span className="hidden md:inline">{t.translatingContent}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-              aria-label={theme === 'light' ? 'Chuyển sang giao diện Đen' : 'Chuyển sang giao diện Trắng'}
+              onClick={() => setLang((l) => (l === 'vi' ? 'en' : 'vi'))}
+              className="min-h-[36px] px-2.5 py-1 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] text-xs font-bold text-[var(--mp-text)]"
+            >
+              {lang.toUpperCase()}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowStudyBot((v) => !v)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                showStudyBot
+                  ? 'bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] border-[var(--mp-accent)]'
+                  : 'border-[var(--mp-border)] bg-[var(--mp-bg)] text-[var(--mp-text)] hover:border-[var(--mp-accent)]'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.aiAssistant}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((tMode) => (tMode === 'light' ? 'dark' : 'light'))}
+              aria-label={theme === 'light' ? t.themeDark : t.themeLight}
               className="min-h-[36px] px-2.5 py-1 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] text-xs font-medium text-[var(--mp-text)] flex items-center gap-1.5"
             >
               {theme === 'light' ? (
                 <>
                   <Sun className="w-3.5 h-3.5 text-[var(--mp-text)]" />
-                  <span className="hidden sm:inline">Trắng</span>
+                  <span className="hidden sm:inline">{t.themeLight}</span>
                 </>
               ) : (
                 <>
                   <Moon className="w-3.5 h-3.5 text-[var(--mp-text)]" />
-                  <span className="hidden sm:inline">Đen</span>
+                  <span className="hidden sm:inline">{t.themeDark}</span>
                 </>
               )}
             </button>
@@ -412,7 +552,7 @@ export default function App() {
             >
               <User className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
               <span className="truncate max-w-[120px] sm:max-w-[160px]">
-                {profile.name} • Lớp {profile.grade}
+                {profile.name} • {t.gradePrefix} {profile.grade}
               </span>
             </button>
           </div>
@@ -423,11 +563,11 @@ export default function App() {
           {activeTab === 'ingest' && (
             <div className="flex-1 overflow-y-auto">
               <IngestView
-                activeDeck={activeDeck}
-                sampleDecks={decks.filter((d) => d.id.startsWith('sample-'))}
-                apiKey={apiKey}
+                activeDeck={displayActiveDeck}
+                sampleDecks={displayDecks.filter((d) => d.id.startsWith('sample-'))}
                 studentGrade={profile.grade}
                 isMobileLayout={isMobileLayout}
+                lang={lang}
                 onDeckCreated={(newDeck) => {
                   setDecks((prev) => [newDeck, ...prev]);
                   setActiveDeckId(newDeck.id);
@@ -447,9 +587,10 @@ export default function App() {
                   <PomodoroWidget
                     xp={profile.xp}
                     avgMastery={avgMastery}
+                    lang={lang}
                     onCompleteSession={handleCompletePomodoro}
                     onLevelUp={(lvl) =>
-                      notify('success', `Chúc mừng! Bạn đã lên Cấp ${lvl}!`)
+                      notify('success', `${t.levelPrefix} ${lvl}!`)
                     }
                   />
                 </div>
@@ -458,20 +599,22 @@ export default function App() {
           )}
 
           {activeTab === 'mindmap' && (
-            <Suspense fallback={<TabFallback />}>
+            <Suspense fallback={<TabFallback label={t.loading} />}>
               <div className="flex-1 min-w-0 h-full overflow-y-auto">
                 {mapViewMode === 'flow' ? (
                   <MindMapFlow
-                    deck={activeDeck}
+                    deck={displayActiveDeck}
                     selectedBranchId={selectedBranchId}
                     theme={theme}
+                    lang={lang}
                     onSelectBranch={(id) => setSelectedBranchId(id)}
                   />
                 ) : (
                   <OutlineView
-                    branches={activeDeck.branches}
+                    branches={displayActiveDeck.branches}
                     selectedBranchId={selectedBranchId}
                     theme={theme}
+                    lang={lang}
                     onSelectBranch={(id) => setSelectedBranchId(id)}
                   />
                 )}
@@ -479,11 +622,12 @@ export default function App() {
 
               {selectedBranch && (
                 <NodeDrawer
-                  key={selectedBranch.id}
+                  key={`${selectedBranch.id}-${lang}-${transVersion}`}
                   branch={selectedBranch}
                   theme={theme}
+                  lang={lang}
                   isMobileLayout={isMobileLayout}
-                  canDelete={activeDeck.branches.length > 1}
+                  canDelete={displayActiveDeck.branches.length > 1}
                   onClose={() => setSelectedBranchId(null)}
                   onUpdateBranch={handleUpdateBranch}
                   onDeleteBranch={handleDeleteBranch}
@@ -501,12 +645,12 @@ export default function App() {
 
           {activeTab === 'quiz' && (
             <div className="flex-1 overflow-y-auto">
-              <Suspense fallback={<TabFallback />}>
+              <Suspense fallback={<TabFallback label={t.loading} />}>
                 <AdaptiveQuizView
-                  key={`${activeDeck.id}-${quizTargetBranchId || 'all'}`}
-                  deck={activeDeck}
-                  apiKey={apiKey}
+                  key={`${displayActiveDeck.id}-${quizTargetBranchId || 'all'}`}
+                  deck={displayActiveDeck}
                   theme={theme}
+                  lang={lang}
                   combo={profile.combo}
                   initialBranchId={quizTargetBranchId}
                   isMobileLayout={isMobileLayout}
@@ -521,10 +665,11 @@ export default function App() {
 
           {activeTab === 'schedule' && (
             <div className="flex-1 overflow-y-auto">
-              <Suspense fallback={<TabFallback />}>
+              <Suspense fallback={<TabFallback label={t.loading} />}>
                 <ScheduleView
-                  deck={activeDeck}
+                  deck={displayActiveDeck}
                   theme={theme}
+                  lang={lang}
                   isMobileLayout={isMobileLayout}
                   onUpdateExamDate={handleUpdateExamDate}
                   onUpdateBranch={handleUpdateBranch}
@@ -588,27 +733,35 @@ export default function App() {
     <div className="h-screen w-screen max-w-full overflow-hidden flex flex-col bg-[var(--mp-bg)] text-[var(--mp-text)]">
       {!isOnline && (
         <div className="print:hidden px-3 py-1.5 bg-[var(--mp-warn-soft)] border-b border-[var(--mp-warn)]/40 text-[var(--mp-warn)] text-xs font-semibold text-center shrink-0">
-          ⚠️ Đang bị mất mạng — Ứng dụng đang chạy ở chế độ Offline (vẫn ôn tập và làm trắc nghiệm bình thường)
+          {t.offlineBanner}
         </div>
       )}
       {isOnline && reconnectedBanner && (
         <div className="print:hidden px-3 py-1.5 bg-[var(--mp-ok-soft)] border-b border-[var(--mp-ok)]/40 text-[var(--mp-ok)] text-xs font-semibold text-center shrink-0">
-          ✅ Đã có kết nối mạng trở lại
+          {t.onlineBanner}
         </div>
       )}
-      {renderAppShell()}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {renderAppShell()}
+        {showStudyBot && (
+          <Suspense fallback={null}>
+            <StudyBotDrawer
+              open={showStudyBot}
+              isOverlay={isMobileLayout || isNarrowForDrawer}
+              lang={lang}
+              onClose={() => setShowStudyBot(false)}
+            />
+          </Suspense>
+        )}
+      </div>
 
       {showSettingsModal && (
         <Suspense fallback={null}>
           <SettingsModal
-            apiKey={apiKey}
             profile={profile}
             examDate={activeDeck.examDate}
             decks={decks}
-            onSaveApiKey={(k) => {
-              saveApiKey(k);
-              setApiKey(k.trim());
-            }}
+            lang={lang}
             onSaveProfile={setProfile}
             onUpdateExamDate={handleUpdateExamDate}
             onImportData={(imported) => {
@@ -631,6 +784,7 @@ export default function App() {
 
       <ConfirmModal
         dialog={confirmDialog}
+        lang={lang}
         onCancel={() => setConfirmDialog(null)}
       />
     </div>

@@ -1,14 +1,21 @@
 import React from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { ConfirmDialogState } from '../types';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 
 interface ConfirmModalProps {
   dialog: ConfirmDialogState | null;
+  lang?: AppLang;
   onCancel: () => void;
 }
 
-export const ConfirmModal: React.FC<ConfirmModalProps> = ({ dialog, onCancel }) => {
+export const ConfirmModal: React.FC<ConfirmModalProps> = ({
+  dialog,
+  lang = 'vi',
+  onCancel,
+}) => {
   if (!dialog) return null;
+  const t = UI_TEXT[lang];
 
   return (
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-4">
@@ -29,7 +36,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ dialog, onCancel }) 
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Đóng"
+            aria-label={t.closeAria}
             className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--mp-muted)] hover:bg-[var(--mp-subtle)]"
           >
             <X className="w-4 h-4" />
@@ -46,7 +53,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ dialog, onCancel }) 
             onClick={onCancel}
             className="min-h-[38px] px-3.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-card)] text-xs font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)]"
           >
-            Hủy bỏ
+            {t.confirmCancel}
           </button>
           <button
             type="button"
@@ -60,7 +67,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ dialog, onCancel }) 
                 : 'bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] hover:bg-[var(--mp-accent-hover)]'
             }`}
           >
-            {dialog.confirmLabel || 'Xác nhận'}
+            {dialog.confirmLabel || t.confirmOk}
           </button>
         </div>
       </div>

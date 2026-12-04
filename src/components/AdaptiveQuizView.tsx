@@ -25,12 +25,13 @@ import {
 } from '../utils/spacedRepetition';
 import { generateRemedialQuestionWithOpenRouter } from '../services/aiService';
 import { selectOrCreateRemedialOffline } from '../services/offlineAi';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 import { MathText } from './MathText';
 
 interface AdaptiveQuizViewProps {
   deck: StudyDeck;
-  apiKey: string;
   theme: ThemeMode;
+  lang?: AppLang;
   combo: number;
   initialBranchId: string | null;
   isMobileLayout: boolean;
@@ -40,14 +41,19 @@ interface AdaptiveQuizViewProps {
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', message: string) => void;
 }
 
-const DIFFICULTY_META: Record<
-  QuestionDifficulty,
-  { label: string; bgVar: string; textVar: string }
-> = {
-  1: { label: 'Mức 1: Nhận biết', bgVar: 'var(--mp-accent-soft)', textVar: 'var(--mp-accent)' },
-  2: { label: 'Mức 2: Thông hiểu', bgVar: 'var(--mp-warn-soft)', textVar: 'var(--mp-warn)' },
-  3: { label: 'Mức 3: Vận dụng', bgVar: 'var(--mp-danger-soft)', textVar: 'var(--mp-danger)' },
-};
+function getDifficultyMeta(
+  difficulty: QuestionDifficulty,
+  lang: AppLang
+): { label: string; bgVar: string; textVar: string } {
+  const t = UI_TEXT[lang];
+  if (difficulty === 3) {
+    return { label: t.diff3, bgVar: 'var(--mp-danger-soft)', textVar: 'var(--mp-danger)' };
+  }
+  if (difficulty === 2) {
+    return { label: t.diff2, bgVar: 'var(--mp-warn-soft)', textVar: 'var(--mp-warn)' };
+  }
+  return { label: t.diff1, bgVar: 'var(--mp-accent-soft)', textVar: 'var(--mp-accent)' };
+}
 
 function buildAdaptiveQueue(
   deck: StudyDeck,
@@ -69,8 +75,8 @@ function buildAdaptiveQueue(
 
 export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
   deck,
-  apiKey,
   theme,
+  lang = 'vi',
   combo,
   initialBranchId,
   isMobileLayout,
@@ -79,6 +85,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
   onRecordAnswerStats,
   onNotify,
 }) => {
+  const t = UI_TEXT[lang];
   const [mode, setMode] = useState<'lobby' | 'active'>(initialBranchId ? 'active' : 'lobby');
   const [focusBranchId, setFocusBranchId] = useState<string | null>(initialBranchId);
   const [queue, setQueue] = useState<QuizQuestion[]>(() =>
@@ -100,7 +107,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
   const startSession = (branchId: string | null) => {
     const qList = buildAdaptiveQueue(deck, branchId);
     if (qList.length === 0) {
-      onNotify('warning', 'Nhánh này chưa có câu hỏi nào. Hãy chọn nhánh khác hoặc Luyện toàn bộ.');
+      onNotify('warning', t.noQuestionsBranchWarn);
       return;
     }
     usedIdsRef.current = new Set(qList.map((q) => q.id));
@@ -114,7 +121,10 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
     setMode('active');
   };
 
-  const currentQ = queue[currentIdx];
+  const rawCurrentQ = queue[currentIdx];
+  const currentQ = rawCurrentQ
+    ? deck.questions.find((q) => q.id === rawCurrentQ.id) || rawCurrentQ
+    : undefined;
   const currentBranch = currentQ
     ? deck.branches.find((b) => b.id === currentQ.branchId) || deck.branches[0]
     : null;
@@ -163,7 +173,10 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
             branchId: currentBranch.id,
             branchName: currentBranch.name,
             type: 'level_up',
-            message: `Trả lời đúng mức 1 (+8% → ${newMastery}%): Hệ thống đẩy câu Mức ${promoted.difficulty} lên làm kế tiếp để nâng tư duy.`,
+            message:
+              lang === 'en'
+                ? `Correct on Level 1 (+8% → ${newMastery}%): Promoted a Level ${promoted.difficulty} question next to deepen understanding.`
+                : `Trả lời đúng mức 1 (+8% → ${newMastery}%): Hệ thống đẩy câu Mức ${promoted.difficulty} lên làm kế tiếp để nâng tư duy.`,
           });
         } else {
           onAppendLog({
@@ -172,7 +185,10 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
             branchId: currentBranch.id,
             branchName: currentBranch.name,
             type: 'mastery_boost',
-            message: `Độ vững "${currentBranch.name}" tăng +8% lên ${newMastery}% (+${xpEarned} XP).`,
+            message:
+              lang === 'en'
+                ? `Mastery of "${currentBranch.name}" increased +8% to ${newMastery}% (+${xpEarned} XP).`
+                : `Độ vững "${currentBranch.name}" tăng +8% lên ${newMastery}% (+${xpEarned} XP).`,
           });
         }
       } else {
@@ -182,11 +198,18 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
           branchId: currentBranch.id,
           branchName: currentBranch.name,
           type: 'mastery_boost',
-          message: `Đúng câu Mức ${currentQ.difficulty} (+8% → ${newMastery}%).${
-            schedule.compressedByExam
-              ? ` Đã nén lịch ôn còn ${schedule.nextReviewDays} ngày theo ngày thi.`
-              : ''
-          }`,
+          message:
+            lang === 'en'
+              ? `Correct on Level ${currentQ.difficulty} (+8% → ${newMastery}%).${
+                  schedule.compressedByExam
+                    ? ` Review compressed to ${schedule.nextReviewDays} day(s) for exam.`
+                    : ''
+                }`
+              : `Đúng câu Mức ${currentQ.difficulty} (+8% → ${newMastery}%).${
+                  schedule.compressedByExam
+                    ? ` Đã nén lịch ôn còn ${schedule.nextReviewDays} ngày theo ngày thi.`
+                    : ''
+                }`,
         });
       }
     } else {
@@ -205,7 +228,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
       setLoadingRemedial(true);
       try {
         let remedial: QuizQuestion;
-        let sourceLabel = 'Ngân hàng/AI Offline';
+        let sourceLabel = lang === 'en' ? 'Question Bank / Offline AI' : 'Ngân hàng/AI Offline';
 
         if (navigator.onLine) {
           try {
@@ -213,9 +236,9 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
               branch: { ...currentBranch, mastery: newMastery },
               missedQuestion: currentQ,
               chosenWrongOption: currentQ.options[optionIdx],
-              apiKey,
+              lang,
             });
-            sourceLabel = 'OpenRouter AI';
+            sourceLabel = 'AI';
           } catch {
             remedial = selectOrCreateRemedialOffline({
               branch: currentBranch,
@@ -248,7 +271,10 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
           branchId: currentBranch.id,
           branchName: currentBranch.name,
           type: 'remedial_inserted',
-          message: `Sai ở "${currentBranch.name}" (-12% → ${newMastery}%, đưa về Ôn Hôm nay). Đã chèn câu củng cố Mức ${remedial.difficulty} (${sourceLabel}) vào sau 1–2 lượt.`,
+          message:
+            lang === 'en'
+              ? `Missed "${currentBranch.name}" (-12% → ${newMastery}%, scheduled for Today). Inserted a Level ${remedial.difficulty} remedial question (${sourceLabel}) 1–2 turns ahead.`
+              : `Sai ở "${currentBranch.name}" (-12% → ${newMastery}%, đưa về Ôn Hôm nay). Đã chèn câu củng cố Mức ${remedial.difficulty} (${sourceLabel}) vào sau 1–2 lượt.`,
         });
       } finally {
         setLoadingRemedial(false);
@@ -272,7 +298,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
         <div className="rounded-2xl bg-[var(--mp-card)] border border-[var(--mp-border)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-lg font-bold text-[var(--mp-text)]">
-              Luyện tập thích ứng
+              {t.quizTitle}
             </h1>
           </div>
           <button
@@ -281,14 +307,14 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
             className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-sm font-semibold hover:bg-[var(--mp-accent-hover)] shrink-0 flex items-center justify-center gap-2 shadow-sm"
           >
             <Sparkles className="w-4 h-4" />
-            <span>Luyện toàn bộ ({deck.questions.length} câu)</span>
+            <span>{t.practiceAll} ({deck.questions.length} {t.questionsCount})</span>
           </button>
         </div>
 
-        {/* Branches sorted by lowest mastery first */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Branches sorted by lowest mastery first (auto-fit prevents vertical squishing) */}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
           {sortedBranches.map((branch) => {
-            const style = getMasteryStyle(branch.mastery, theme);
+            const style = getMasteryStyle(branch.mastery, theme, lang);
             const qCount = deck.questions.filter((q) => q.branchId === branch.id).length;
             return (
               <button
@@ -318,7 +344,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                   <MathText text={branch.summary} />
                 </p>
                 <div className="text-[11px] font-semibold text-[var(--mp-accent)]">
-                  Luyện nhánh này ({qCount} câu) →
+                  {t.practiceBranch} ({qCount} {t.questionsCount}) →
                 </div>
               </button>
             );
@@ -330,7 +356,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
           <div className="rounded-2xl bg-[var(--mp-card)] border border-[var(--mp-border)] p-4 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-[var(--mp-text)]">
               <BrainCircuit className="w-4 h-4 text-[var(--mp-accent)]" />
-              <span>Nhật ký thích ứng AI gần đây</span>
+              <span>{t.adaptiveLog}</span>
             </div>
             <div className="space-y-1.5 max-h-48 overflow-y-auto">
               {deck.adaptiveLogs.slice(0, 6).map((log) => (
@@ -352,10 +378,10 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
   }
 
   // ACTIVE QUIZ VIEW
-  const diffMeta = currentQ ? DIFFICULTY_META[currentQ.difficulty] : DIFFICULTY_META[1];
+  const diffMeta = getDifficultyMeta(currentQ ? currentQ.difficulty : 1, lang);
   const branchStyle = currentBranch
-    ? getMasteryStyle(currentBranch.mastery, theme)
-    : getMasteryStyle(50, theme);
+    ? getMasteryStyle(currentBranch.mastery, theme, lang)
+    : getMasteryStyle(50, theme, lang);
 
   return (
     <div className={`mx-auto p-4 ${isMobileLayout ? 'pb-24' : 'md:p-6 max-w-5xl pb-10'}`}>
@@ -369,7 +395,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
               className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-card)] text-xs font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] inline-flex items-center gap-1.5"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Danh sách nhánh
+              {t.branchList}
             </button>
 
             <div className="flex items-center gap-2">
@@ -380,7 +406,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                 </span>
               )}
               <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-[var(--mp-subtle)] text-[var(--mp-muted)]">
-                {focusBranchId ? 'Luyện theo nhánh' : 'Hàng đợi thích ứng'}
+                {focusBranchId ? t.branchMode : t.adaptiveQueue}
               </span>
             </div>
           </div>
@@ -390,14 +416,14 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
               <div className="py-6 text-center space-y-3">
                 <CheckCircle2 className="w-11 h-11 text-[var(--mp-ok)] mx-auto" />
                 <h2 className="text-lg font-bold text-[var(--mp-text)]">
-                  Hoàn thành lượt luyện tập!
+                  {t.quizDoneTitle}
                 </h2>
                 <p className="text-sm text-[var(--mp-muted)]">
-                  Kết quả:{' '}
+                  {t.quizResultPrefix}{' '}
                   <strong className="text-[var(--mp-text)]">
                     {sessionCorrect}/{sessionAnswered}
                   </strong>{' '}
-                  câu đúng. Độ vững các nhánh và lịch ôn thi đã được cập nhật tự động.
+                  {t.quizResultSuffix}
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2.5 pt-2 max-w-sm mx-auto">
                   <button
@@ -406,14 +432,14 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                     className="flex-1 min-h-[44px] px-4 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] text-sm font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] inline-flex items-center justify-center gap-1.5"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    Làm lại lượt mới
+                    {t.retryTurn}
                   </button>
                   <button
                     type="button"
                     onClick={() => setMode('lobby')}
                     className="flex-1 min-h-[44px] px-4 rounded-xl bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-sm font-semibold hover:bg-[var(--mp-accent-hover)]"
                   >
-                    Chọn nhánh khác
+                    {t.chooseOtherBranch}
                   </button>
                 </div>
               </div>
@@ -423,7 +449,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--mp-border)]">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mp-accent)]">
-                      Nhánh kiến thức
+                      {t.knowledgeBranchLabel}
                     </div>
                     <div className="font-bold text-sm text-[var(--mp-text)] truncate">
                       <MathText text={currentBranch.name} />
@@ -433,14 +459,14 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                     style={{ backgroundColor: branchStyle.badgeBg, color: branchStyle.text }}
                     className="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
                   >
-                    Độ vững: {currentBranch.mastery}%
+                    {t.masteryLabel}: {currentBranch.mastery}%
                   </span>
                 </div>
 
                 {/* Progress + Difficulty + Remedial badge */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-[var(--mp-muted)]">
-                    Câu {currentIdx + 1} / {queue.length}
+                    {t.questionProgress} {currentIdx + 1} / {queue.length}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <span
@@ -451,7 +477,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                     </span>
                     {currentQ.isRemedial && (
                       <span className="px-2.5 py-0.5 rounded-full bg-[var(--mp-warn-soft)] text-[var(--mp-warn)] text-[11px] font-bold">
-                        Củng cố thích ứng
+                        {t.remedialBadge}
                       </span>
                     )}
                   </div>
@@ -512,8 +538,8 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                   <div className="p-4 rounded-xl bg-[var(--mp-bg)] border border-[var(--mp-border)] space-y-2 text-xs">
                     <div className="font-bold text-[var(--mp-text)]">
                       {selectedOption === currentQ.correctIndex
-                        ? 'Chính xác! (+8% độ vững nhánh)'
-                        : 'Chưa đúng (-12% độ vững nhánh • Đưa về ôn Hôm nay)'}
+                        ? t.correctFeedback
+                        : t.wrongFeedback}
                     </div>
                     <p className="text-[var(--mp-muted)] leading-relaxed">
                       <MathText text={currentQ.explanation} />
@@ -529,7 +555,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                     {loadingRemedial && (
                       <div className="flex items-center gap-1.5 text-[var(--mp-warn)] pt-1 font-medium">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Đang chọn/sinh câu củng cố chuyên môn để chèn vào sau 1–2 lượt...</span>
+                        <span>{t.loadingRemedialText}</span>
                       </div>
                     )}
                   </div>
@@ -543,8 +569,8 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
                     className="w-full min-h-[46px] rounded-xl bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-sm font-semibold hover:bg-[var(--mp-accent-hover)] disabled:opacity-60"
                   >
                     {currentIdx + 1 < queue.length
-                      ? 'Câu tiếp theo'
-                      : 'Xem tổng kết phiên luyện tập'}
+                      ? t.nextQuestion
+                      : t.viewSummary}
                   </button>
                 )}
               </div>
@@ -558,7 +584,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--mp-text)]">
                 <BrainCircuit className="w-4 h-4 text-[var(--mp-accent)]" />
-                <span>Nhật ký thích ứng AI</span>
+                <span>{t.liveAdaptiveLog}</span>
               </div>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--mp-accent-soft)] text-[var(--mp-accent)]">
                 Live
@@ -567,7 +593,7 @@ export const AdaptiveQuizView: React.FC<AdaptiveQuizViewProps> = ({
 
             {deck.adaptiveLogs.length === 0 ? (
               <p className="text-xs text-[var(--mp-muted)]">
-                Trả lời câu hỏi để theo dõi cách AI điều chỉnh độ khó và lịch ôn theo thời gian thực.
+                {t.emptyLogHint}
               </p>
             ) : (
               <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">

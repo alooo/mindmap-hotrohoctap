@@ -1,20 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDaysToDateStr, getDaysUntil, getTodayDateStr } from '../utils/spacedRepetition';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 
 interface ExamDatePickerProps {
   value: string; // YYYY-MM-DD
   onChange: (newDate: string) => void;
   compact?: boolean;
+  lang?: AppLang;
 }
 
 const WEEKDAYS_VI = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-const QUICK_PRESETS = [
-  { label: '3 ngày nữa', days: 3 },
-  { label: '7 ngày nữa', days: 7 },
-  { label: '14 ngày nữa', days: 14 },
-  { label: '30 ngày nữa', days: 30 },
-];
+const WEEKDAYS_EN = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
 function formatViDate(dateStr: string): string {
   const parts = dateStr.split('-');
@@ -26,7 +23,16 @@ export const ExamDatePicker: React.FC<ExamDatePickerProps> = ({
   value,
   onChange,
   compact = false,
+  lang = 'vi',
 }) => {
+  const t = UI_TEXT[lang];
+  const weekdays = lang === 'en' ? WEEKDAYS_EN : WEEKDAYS_VI;
+  const quickPresets = [
+    { label: t.preset3, days: 3 },
+    { label: t.preset7, days: 7 },
+    { label: t.preset14, days: 14 },
+    { label: t.preset30, days: 30 },
+  ];
   const todayStr = getTodayDateStr();
   const daysLeft = getDaysUntil(value);
 
@@ -118,13 +124,23 @@ export const ExamDatePicker: React.FC<ExamDatePickerProps> = ({
             <span>{formatViDate(value)}</span>
           </span>
           <span className="text-[11px] font-medium text-[var(--mp-muted)]">
-            {daysLeft > 0 ? `Còn ${daysLeft} ngày` : daysLeft === 0 ? 'Hôm nay' : 'Đã qua'}
+            {daysLeft > 0
+              ? lang === 'en'
+                ? `${daysLeft}d left`
+                : `Còn ${daysLeft} ngày`
+              : daysLeft === 0
+                ? lang === 'en'
+                  ? 'Today'
+                  : 'Hôm nay'
+                : lang === 'en'
+                  ? 'Passed'
+                  : 'Đã qua'}
           </span>
         </button>
 
         {/* Quick 1-tap Preset Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {QUICK_PRESETS.map((preset) => {
+          {quickPresets.map((preset) => {
             const targetDate = addDaysToDateStr(todayStr, preset.days);
             const isSelected = value === targetDate;
             return (
@@ -156,18 +172,18 @@ export const ExamDatePicker: React.FC<ExamDatePickerProps> = ({
             <button
               type="button"
               onClick={prevMonth}
-              aria-label="Tháng trước"
+              aria-label={t.prevMonthAria}
               className="w-7 h-7 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] flex items-center justify-center text-[var(--mp-text)]"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <div className="text-xs font-bold text-[var(--mp-text)]">
-              Tháng {viewMonth + 1} / {viewYear}
+              {t.monthLabel} {viewMonth + 1} / {viewYear}
             </div>
             <button
               type="button"
               onClick={nextMonth}
-              aria-label="Tháng sau"
+              aria-label={t.nextMonthAria}
               className="w-7 h-7 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] flex items-center justify-center text-[var(--mp-text)]"
             >
               <ChevronRight className="w-4 h-4" />
@@ -176,7 +192,7 @@ export const ExamDatePicker: React.FC<ExamDatePickerProps> = ({
 
           {/* Weekday Headers */}
           <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[var(--mp-muted)]">
-            {WEEKDAYS_VI.map((w) => (
+            {weekdays.map((w) => (
               <div key={w} className="py-1">
                 {w}
               </div>

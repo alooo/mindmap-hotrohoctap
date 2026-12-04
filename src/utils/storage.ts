@@ -4,7 +4,6 @@ const DECKS_KEY = 'mindpath_decks_v3';
 const ACTIVE_DECK_KEY = 'mindpath_active_deck_v3';
 const PROFILE_KEY = 'mindpath_profile_v3';
 const THEME_KEY = 'mindpath_theme_v3';
-const API_KEY_STORAGE = 'mindpath_openrouter_api_key_v1';
 
 export const DEFAULT_PROFILE: StudentProfile = {
   name: 'Minh Anh',
@@ -77,22 +76,6 @@ export function loadTheme(): ThemeMode {
 
 export function saveTheme(theme: ThemeMode): void {
   localStorage.setItem(THEME_KEY, theme);
-}
-
-export function getApiKey(): string {
-  const stored = localStorage.getItem(API_KEY_STORAGE);
-  if (stored && stored.trim()) return stored.trim();
-  const envKey = import.meta.env.VITE_OPENROUTER_API_KEY;
-  return typeof envKey === 'string' ? envKey.trim() : '';
-}
-
-export function saveApiKey(key: string): void {
-  const trimmed = key.trim();
-  if (trimmed) {
-    localStorage.setItem(API_KEY_STORAGE, trimmed);
-  } else {
-    localStorage.removeItem(API_KEY_STORAGE);
-  }
 }
 
 export function exportAllDataToJson(decks: StudyDeck[], profile: StudentProfile): void {

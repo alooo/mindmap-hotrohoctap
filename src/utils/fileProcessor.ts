@@ -83,22 +83,88 @@ export async function extractTextFromTxt(file: File): Promise<string> {
 }
 
 /**
- * Compress an image file or blob via Canvas (max width 1600px, JPEG 0.82)
+ * Strip `data:image/...;base64,` prefix and return pure Base64 string.
+ */
+export function stripDataUrlPrefix(dataUrl: string): string {
+  const trimmed = dataUrl.trim();
+  const match = trimmed.match(/^data:[^;]+;base64,(.*)$/is);
+  if (match && typeof match[1] === 'string') {
+    return match[1].trim();
+  }
+  const commaIdx = trimmed.indexOf(',');
+  return commaIdx !== -1 ? trimmed.slice(commaIdx + 1).trim() : trimmed;
+}
+
+/**
+ * Infer real image MIME type from File.type, Data URL header, or file name.
+ */
+export function resolveImageMimeType(fileType?: string, dataUrl?: string, fileName?: string): string {
+  const normalized = (fileType || '').toLowerCase().trim();
+  if (
+    normalized === 'image/jpeg' ||
+    normalized === 'image/png' ||
+    normalized === 'image/webp' ||
+    normalized === 'image/gif'
+  ) {
+    return normalized;
+  }
+  if (normalized === 'image/jpg') return 'image/jpeg';
+
+  if (dataUrl) {
+    const headerMatch = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+    if (headerMatch?.[1]) {
+      const m = headerMatch[1].toLowerCase();
+      return m === 'image/jpg' ? 'image/jpeg' : m;
+    }
+  }
+
+  const lowerName = (fileName || '').toLowerCase();
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
+/**
+ * Process an image file or blob:
+ * - Reads via FileReader.readAsDataURL
+ * - Preserves real MIME type (image/jpeg, image/png, image/webp)
+ * - Resizes via Canvas (quality ~0.85) only if width or height exceeds 1600px
+ * - Always strips `data:...;base64,` prefix for `base64`
  */
 export function compressImageFile(file: File | Blob, name = 'anh-vo.jpg'): Promise<ProcessedImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
     reader.onload = () => {
+      const rawDataUrl = String(reader.result || '');
+      const realMime = resolveImageMimeType(file.type, rawDataUrl, name);
+      const isSupportedDirect =
+        realMime === 'image/jpeg' || realMime === 'image/png' || realMime === 'image/webp';
+
       const img = new Image();
       img.onerror = () => reject(new Error('Tệp ảnh bị lỗi hoặc không được hỗ trợ.'));
       img.onload = () => {
-        const MAX_WIDTH = 1600;
+        const MAX_DIM = 1600;
         let { width, height } = img;
-        if (width > MAX_WIDTH) {
-          height = Math.round((height * MAX_WIDTH) / width);
-          width = MAX_WIDTH;
+
+        if (width <= MAX_DIM && height <= MAX_DIM && isSupportedDirect) {
+          resolve({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name,
+            dataUrl: rawDataUrl,
+            base64: stripDataUrlPrefix(rawDataUrl),
+            mimeType: realMime,
+          });
+          return;
         }
+
+        if (width > MAX_DIM || height > MAX_DIM) {
+          const scale = MAX_DIM / Math.max(width, height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -107,21 +173,34 @@ export function compressImageFile(file: File | Blob, name = 'anh-vo.jpg'): Promi
           reject(new Error('Trình duyệt không hỗ trợ Canvas 2D.'));
           return;
         }
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
+
+        const outMime =
+          realMime === 'image/png'
+            ? 'image/png'
+            : realMime === 'image/webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+
+        if (outMime === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+        }
         ctx.drawImage(img, 0, 0, width, height);
 
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        const base64 = dataUrl.split(',')[1] || '';
+        const dataUrl =
+          outMime === 'image/png'
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL(outMime, 0.85);
+        const base64 = stripDataUrlPrefix(dataUrl);
         resolve({
           id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name,
           dataUrl,
           base64,
-          mimeType: 'image/jpeg',
+          mimeType: outMime,
         });
       };
-      img.src = reader.result as string;
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   });
@@ -131,12 +210,13 @@ export function compressCanvasFrame(
   videoEl: HTMLVideoElement,
   pageNumber: number
 ): ProcessedImage {
-  const MAX_WIDTH = 1600;
+  const MAX_DIM = 1600;
   let width = videoEl.videoWidth || 1280;
   let height = videoEl.videoHeight || 720;
-  if (width > MAX_WIDTH) {
-    height = Math.round((height * MAX_WIDTH) / width);
-    width = MAX_WIDTH;
+  if (width > MAX_DIM || height > MAX_DIM) {
+    const scale = MAX_DIM / Math.max(width, height);
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
   }
 
   const canvas = document.createElement('canvas');
@@ -147,8 +227,8 @@ export function compressCanvasFrame(
     throw new Error('Không thể khởi tạo khung hình camera.');
   }
   ctx.drawImage(videoEl, 0, 0, width, height);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-  const base64 = dataUrl.split(',')[1] || '';
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  const base64 = stripDataUrlPrefix(dataUrl);
 
   return {
     id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,

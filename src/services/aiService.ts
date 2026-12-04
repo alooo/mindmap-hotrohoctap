@@ -1,107 +1,7 @@
 import { Branch, ProcessedImage, QuestionDifficulty, QuizQuestion } from '../types';
 import { clampMastery } from '../utils/spacedRepetition';
-
-export const DEFAULT_OPENROUTER_KEY =
-  (import.meta.env.VITE_OPENROUTER_API_KEY as string | undefined)?.trim() || '';
-
-const BEST_PROVIDER_SESSION_KEY = 'mindpath_best_ai_provider_v1';
-
-export type ProviderKind = 'openrouter' | 'gemini' | 'groq';
-
-export interface ProviderEntry {
-  id: string;
-  provider: ProviderKind;
-  apiKey: string;
-  model: string;
-}
-
-export const OPENROUTER_FREE_MODELS = [
-  'qwen/qwen2.5-vl-72b-instruct:free',
-  'qwen/qwen3-32b:free',
-  'google/gemma-3-27b-it:free',
-  'meta-llama/llama-3.3-70b-instruct:free',
-] as const;
-
-export const GROQ_MODELS = ['llama-3.3-70b-versatile', 'qwen-qwq-32b'] as const;
-
-export function parseApiKeys(rawKeys?: string): string[] {
-  const userKeys = (rawKeys || '')
-    .split(/[,\r\n]+/)
-    .map((k) => k.trim())
-    .filter(Boolean);
-
-  const combined = [...userKeys];
-  if (!combined.includes(DEFAULT_OPENROUTER_KEY)) {
-    combined.push(DEFAULT_OPENROUTER_KEY);
-  }
-  return Array.from(new Set(combined));
-}
-
-export function detectProviderKind(key: string): ProviderKind {
-  if (key.startsWith('AIza')) return 'gemini';
-  if (key.startsWith('gsk_')) return 'groq';
-  return 'openrouter';
-}
-
-export function buildProviderPool(rawKeys?: string, hasImages = false): ProviderEntry[] {
-  const keys = parseApiKeys(rawKeys);
-  const pool: ProviderEntry[] = [];
-
-  for (const key of keys) {
-    const kind = detectProviderKind(key);
-    const suffix = key.slice(-6);
-    if (kind === 'openrouter') {
-      const models = hasImages
-        ? [
-            'qwen/qwen2.5-vl-72b-instruct:free',
-            'google/gemma-3-27b-it:free',
-            'qwen/qwen3-32b:free',
-            'meta-llama/llama-3.3-70b-instruct:free',
-          ]
-        : [...OPENROUTER_FREE_MODELS];
-      for (const model of models) {
-        pool.push({
-          id: `openrouter:${model}:${suffix}`,
-          provider: 'openrouter',
-          apiKey: key,
-          model,
-        });
-      }
-    } else if (kind === 'gemini') {
-      pool.push({
-        id: `gemini:gemini-2.5-flash:${suffix}`,
-        provider: 'gemini',
-        apiKey: key,
-        model: 'gemini-2.5-flash',
-      });
-    } else if (kind === 'groq') {
-      for (const model of GROQ_MODELS) {
-        pool.push({
-          id: `groq:${model}:${suffix}`,
-          provider: 'groq',
-          apiKey: key,
-          model,
-        });
-      }
-    }
-  }
-
-  // Prioritize last known working provider from sessionStorage
-  try {
-    const bestId = sessionStorage.getItem(BEST_PROVIDER_SESSION_KEY);
-    if (bestId) {
-      const idx = pool.findIndex((p) => p.id === bestId);
-      if (idx > 0) {
-        const [best] = pool.splice(idx, 1);
-        pool.unshift(best);
-      }
-    }
-  } catch {
-    // ignore sessionStorage errors
-  }
-
-  return pool;
-}
+import { stripDataUrlPrefix } from '../utils/fileProcessor';
+import { AppLang } from '../utils/i18n';
 
 interface RawBranch {
   id?: string;
@@ -165,154 +65,54 @@ async function fetchWithTimeout(
   }
 }
 
-async function callSingleProvider(params: {
-  entry: ProviderEntry;
-  systemPrompt?: string;
-  userText: string;
-  images?: ProcessedImage[];
-}): Promise<string> {
-  const { entry, systemPrompt, userText, images = [] } = params;
-  const referer =
-    typeof window !== 'undefined' ? window.location.origin : 'https://mindpath.ai';
-
-  if (entry.provider === 'gemini') {
-    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-    if (systemPrompt) parts.push({ text: systemPrompt });
-    parts.push({ text: userText });
-    for (const img of images) {
-      parts.push({
-        inlineData: { mimeType: img.mimeType, data: img.base64 },
-      });
-    }
-
-    const res = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/${entry.model}:generateContent?key=${encodeURIComponent(entry.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      throw new Error(`Gemini HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('Gemini trả về rỗng.');
-    return text;
-  }
-
-  if (entry.provider === 'groq') {
-    const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
-    if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-    messages.push({ role: 'user', content: userText });
-
-    const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${entry.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: entry.model,
-        messages,
-        temperature: 0.3,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Groq HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content;
-    if (!text) throw new Error('Groq trả về rỗng.');
-    return text;
-  }
-
-  // OpenRouter
-  const userContent:
-    | string
-    | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> =
-    images.length > 0
-      ? [
-          { type: 'text', text: userText },
-          ...images.map((img) => ({
-            type: 'image_url' as const,
-            image_url: { url: img.dataUrl },
-          })),
-        ]
-      : userText;
-
-  const messages: Array<{ role: 'system' | 'user'; content: typeof userContent }> = [];
-  if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-  messages.push({ role: 'user', content: userContent });
-
-  const res = await fetchWithTimeout('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${entry.apiKey}`,
-      'HTTP-Referer': referer,
-      'X-Title': 'MindPath AI',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: entry.model,
-      messages,
-      temperature: 0.3,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`OpenRouter HTTP ${res.status}`);
-  }
-  const data = await res.json();
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error('OpenRouter trả về rỗng.');
-  return text;
-}
-
 async function executeWithFailover<T>(params: {
-  rawKeys?: string;
-  hasImages?: boolean;
   systemPrompt?: string;
   userText: string;
   images?: ProcessedImage[];
+  expectJson?: boolean;
   parseAndValidate: (rawText: string) => T;
 }): Promise<{ data: T; usedFallback: boolean; providerLabel: string }> {
-  const pool = buildProviderPool(params.rawKeys, params.hasImages);
-  let lastError: Error | null = null;
+  const inlineData = (params.images || [])
+    .map((img) => ({
+      mimeType: img.mimeType || 'image/jpeg',
+      data: stripDataUrlPrefix(img.base64 || img.dataUrl),
+    }))
+    .filter((item) => item.data.length > 0);
 
-  for (let i = 0; i < pool.length; i++) {
-    const entry = pool[i];
-    try {
-      const raw = await callSingleProvider({
-        entry,
+  const res = await fetchWithTimeout(
+    '/api/chat',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'analyze',
         systemPrompt: params.systemPrompt,
-        userText: params.userText,
-        images: params.images,
-      });
-      const parsed = params.parseAndValidate(raw);
-      try {
-        sessionStorage.setItem(BEST_PROVIDER_SESSION_KEY, entry.id);
-      } catch {
-        // ignore
-      }
-      return {
-        data: parsed,
-        usedFallback: i > 0,
-        providerLabel: `${entry.provider} (${entry.model})`,
-      };
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      continue;
-    }
+        prompt: params.userText,
+        inlineData: inlineData.length > 0 ? inlineData : undefined,
+        expectJson: params.expectJson !== false,
+      }),
+    },
+    inlineData.length > 0 ? 35000 : 20000
+  );
+
+  const body = (await res.json().catch(() => ({}))) as {
+    text?: string;
+    provider?: string;
+    model?: string;
+    usedFallback?: boolean;
+    error?: string;
+  };
+
+  if (!res.ok || !body.text) {
+    throw new Error(body.error || `Backend /api/chat HTTP ${res.status}`);
   }
 
-  throw lastError || new Error('Tất cả nguồn AI đều bận hoặc hết lượt.');
+  const parsed = params.parseAndValidate(body.text);
+  return {
+    data: parsed,
+    usedFallback: Boolean(body.usedFallback),
+    providerLabel: `${body.provider || 'backend'} (${body.model || 'gemini-3.5-flash-lite'})`,
+  };
 }
 
 export async function analyzeDocumentWithOpenRouter(params: {
@@ -320,7 +120,7 @@ export async function analyzeDocumentWithOpenRouter(params: {
   subjectHint: string;
   textContent: string;
   images: ProcessedImage[];
-  apiKey?: string;
+  lang?: AppLang;
 }): Promise<{
   title: string;
   subject: string;
@@ -328,7 +128,37 @@ export async function analyzeDocumentWithOpenRouter(params: {
   questions: QuizQuestion[];
   usedFallback: boolean;
 }> {
-  const systemPrompt = `Bạn là chuyên gia sư phạm MindPath AI cho học sinh Việt Nam.
+  const isEn = params.lang === 'en';
+  const systemPrompt = isEn
+    ? `You are an expert MindPath AI study designer.
+Read the material (text and/or notebook photos) and return ONLY one valid JSON object:
+{
+  "subject": "Subject name",
+  "title": "Concise study deck title",
+  "branches": [
+    {
+      "id": "b-1",
+      "name": "Branch title (3-7 words)",
+      "summary": "1-2 sentence summary. Wrap formulas in $...$ or $$...$$ LaTeX.",
+      "keyPoints": ["Key point 1", "Key point 2", "Key point 3"],
+      "tip": "1 quick memory tip.",
+      "mastery": 45,
+      "nextReviewDays": 0
+    }
+  ],
+  "questions": [
+    {
+      "branchId": "b-1",
+      "difficulty": 1,
+      "question": "Question text (use $...$ for formulas)",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 0,
+      "explanation": "Detailed explanation."
+    }
+  ]
+}
+Rules: 3-6 branches; 8-12 questions distributed across branches covering levels 1 (Recall), 2 (Understand), 3 (Apply). Write everything in clear, natural English.`
+    : `Bạn là chuyên gia sư phạm MindPath AI cho học sinh Việt Nam.
 Đọc tài liệu (văn bản và/hoặc ảnh vở ghi) và trả về DUY NHẤT một JSON object hợp lệ:
 {
   "subject": "Tên môn học",
@@ -358,25 +188,40 @@ export async function analyzeDocumentWithOpenRouter(params: {
 Quy tắc: 3-6 branches; 8-12 questions chia đều cho các nhánh, đủ 3 mức 1 (Nhận biết), 2 (Thông hiểu), 3 (Vận dụng). Tiếng Việt chuẩn.`;
 
   const textParts: string[] = [];
-  if (params.titleHint.trim()) textParts.push(`Tiêu đề gợi ý: ${params.titleHint.trim()}`);
-  if (params.subjectHint.trim()) textParts.push(`Môn học gợi ý: ${params.subjectHint.trim()}`);
+  if (params.titleHint.trim()) {
+    textParts.push(
+      isEn ? `Suggested title: ${params.titleHint.trim()}` : `Tiêu đề gợi ý: ${params.titleHint.trim()}`
+    );
+  }
+  if (params.subjectHint.trim()) {
+    textParts.push(
+      isEn ? `Suggested subject: ${params.subjectHint.trim()}` : `Môn học gợi ý: ${params.subjectHint.trim()}`
+    );
+  }
   if (params.textContent.trim()) {
-    textParts.push(`Nội dung tài liệu:\n${params.textContent.slice(0, 45000)}`);
+    textParts.push(
+      isEn
+        ? `Material content:\n${params.textContent.slice(0, 45000)}`
+        : `Nội dung tài liệu:\n${params.textContent.slice(0, 45000)}`
+    );
   }
   if (textParts.length === 0) {
-    textParts.push('Hãy đọc nội dung trong các trang ảnh đính kèm và trích xuất thành sơ đồ tư duy + câu hỏi.');
+    textParts.push(
+      isEn
+        ? 'Please accurately extract all text from the attached image(s), preserving structure and formulas, and build the mind map + quiz questions.'
+        : 'Hãy trích xuất chính xác toàn bộ chữ có trong các ảnh đính kèm, giữ nguyên cấu trúc và công thức nếu có, rồi xây dựng sơ đồ tư duy + câu hỏi ôn tập.'
+    );
   }
 
   const { data: parsed, usedFallback } = await executeWithFailover<RawAnalyzeResponse>({
-    rawKeys: params.apiKey,
-    hasImages: params.images.length > 0,
     systemPrompt,
     userText: textParts.join('\n\n'),
     images: params.images,
+    expectJson: true,
     parseAndValidate: (raw) => {
       const obj: RawAnalyzeResponse = JSON.parse(cleanJsonResponse(raw));
       if (!Array.isArray(obj.branches) || obj.branches.length === 0) {
-        throw new Error('JSON thiếu danh sách branches.');
+        throw new Error(isEn ? 'AI JSON is missing branches.' : 'JSON thiếu danh sách branches.');
       }
       return obj;
     },
@@ -384,13 +229,17 @@ Quy tắc: 3-6 branches; 8-12 questions chia đều cho các nhánh, đủ 3 m�
 
   const branches: Branch[] = parsed.branches!.slice(0, 6).map((b, idx) => ({
     id: b.id?.trim() || `b-${idx + 1}`,
-    name: b.name?.trim() || `Nhánh kiến thức ${idx + 1}`,
-    summary: b.summary?.trim() || 'Tóm tắt trọng tâm kiến thức.',
+    name: b.name?.trim() || (isEn ? `Knowledge Branch ${idx + 1}` : `Nhánh kiến thức ${idx + 1}`),
+    summary: b.summary?.trim() || (isEn ? 'Core summary.' : 'Tóm tắt trọng tâm kiến thức.'),
     keyPoints:
       Array.isArray(b.keyPoints) && b.keyPoints.length > 0
         ? b.keyPoints.map((kp) => String(kp).trim()).filter(Boolean)
-        : [b.summary?.trim() || `Trọng tâm của ${b.name || `Nhánh ${idx + 1}`}`],
-    tip: b.tip?.trim() || 'Ôn lại công thức/mốc sự kiện và tự giải thích bằng lời của mình.',
+        : [b.summary?.trim() || (isEn ? `Key focus of ${b.name || `Branch ${idx + 1}`}` : `Trọng tâm của ${b.name || `Nhánh ${idx + 1}`}`)],
+    tip:
+      b.tip?.trim() ||
+      (isEn
+        ? 'Review the core formulas/milestones and explain them in your own words.'
+        : 'Ôn lại công thức/mốc sự kiện và tự giải thích bằng lời của mình.'),
     sourceQuote: b.sourceQuote?.trim() || undefined,
     mastery: typeof b.mastery === 'number' ? clampMastery(b.mastery) : 45,
     nextReviewDays: typeof b.nextReviewDays === 'number' ? Math.max(0, b.nextReviewDays) : 0,
@@ -427,14 +276,22 @@ Quy tắc: 3-6 branches; 8-12 questions chia đều cho các nhánh, đủ 3 m�
         question: String(q.question),
         options: opts,
         correctIndex,
-        explanation: q.explanation?.trim() || 'Đối chiếu lại với ý cốt lõi trong sơ đồ.',
+        explanation:
+          q.explanation?.trim() ||
+          (isEn ? 'Compare against the key points in the mind map.' : 'Đối chiếu lại với ý cốt lõi trong sơ đồ.'),
         sourceQuote: q.sourceQuote?.trim() || undefined,
       };
     });
 
   return {
-    title: parsed.title?.trim() || params.titleHint.trim() || 'Đề cương ôn tập mới',
-    subject: parsed.subject?.trim() || params.subjectHint.trim() || 'Tổng hợp',
+    title:
+      parsed.title?.trim() ||
+      params.titleHint.trim() ||
+      (isEn ? 'New Study Deck' : 'Đề cương ôn tập mới'),
+    subject:
+      parsed.subject?.trim() ||
+      params.subjectHint.trim() ||
+      (isEn ? 'General' : 'Tổng hợp'),
     branches,
     questions,
     usedFallback,
@@ -445,9 +302,26 @@ export async function generateRemedialQuestionWithOpenRouter(params: {
   branch: Branch;
   missedQuestion: QuizQuestion;
   chosenWrongOption: string;
-  apiKey?: string;
+  lang?: AppLang;
 }): Promise<QuizQuestion> {
-  const prompt = `Học sinh vừa trả lời SAI câu hỏi thuộc nhánh "${params.branch.name}".
+  const isEn = params.lang === 'en';
+  const prompt = isEn
+    ? `The student answered INCORRECTLY on a question in branch "${params.branch.name}".
+- Original question (level ${params.missedQuestion.difficulty}): ${params.missedQuestion.question}
+- Wrong option chosen: ${params.chosenWrongOption}
+- Correct answer: ${params.missedQuestion.options[params.missedQuestion.correctIndex]}
+- Key points: ${params.branch.keyPoints.join(' | ')}
+
+Create 1 NEW remedial question (do not repeat the old one) targeting this misconception. Use $...$ LaTeX for formulas.
+Return ONLY JSON:
+{
+  "difficulty": ${params.missedQuestion.difficulty < 3 ? params.missedQuestion.difficulty + 1 : 2},
+  "question": "New remedial question text",
+  "options": ["A", "B", "C", "D"],
+  "correctIndex": 0,
+  "explanation": "Clear explanation addressing the misconception."
+}`
+    : `Học sinh vừa trả lời SAI câu hỏi thuộc nhánh "${params.branch.name}".
 - Câu hỏi gốc (mức ${params.missedQuestion.difficulty}): ${params.missedQuestion.question}
 - Phương án chọn nhầm: ${params.chosenWrongOption}
 - Đáp án đúng: ${params.missedQuestion.options[params.missedQuestion.correctIndex]}
@@ -464,12 +338,12 @@ Trả về DUY NHẤT JSON:
 }`;
 
   const { data: parsed } = await executeWithFailover<RawQuestion>({
-    rawKeys: params.apiKey,
     userText: prompt,
+    expectJson: true,
     parseAndValidate: (raw) => {
       const obj = JSON.parse(cleanJsonResponse(raw)) as RawQuestion;
       if (!obj.question || !Array.isArray(obj.options) || obj.options.length < 4) {
-        throw new Error('JSON câu hỏi củng cố không hợp lệ.');
+        throw new Error(isEn ? 'Invalid remedial question JSON.' : 'JSON câu hỏi củng cố không hợp lệ.');
       }
       return obj;
     },
@@ -493,17 +367,20 @@ Trả về DUY NHẤT JSON:
 
 export async function ocrImageWithAI(params: {
   image: ProcessedImage;
-  apiKey?: string;
+  lang?: AppLang;
 }): Promise<{ text: string; usedFallback: boolean }> {
+  const isEn = params.lang === 'en';
+  const prompt = isEn
+    ? 'Please accurately extract all text from this image, preserving the original structure and any formulas (wrap math/science formulas in $...$). Return only the extracted text without extra commentary.'
+    : 'Hãy trích xuất chính xác toàn bộ chữ có trong ảnh này, giữ nguyên cấu trúc và công thức nếu có (công thức Toán/Lý/Hóa bọc trong $...$). Chỉ trả về nội dung văn bản, không thêm lời bình.';
+
   const { data, usedFallback } = await executeWithFailover<string>({
-    rawKeys: params.apiKey,
-    hasImages: true,
-    userText:
-      'Hãy đọc toàn bộ chữ viết tay hoặc văn bản in trong ảnh trang vở này và chép lại nguyên văn bằng tiếng Việt chuẩn (công thức Toán/Lý/Hóa bọc trong $...$). Chỉ trả về nội dung văn bản, không thêm lời bình.',
+    userText: prompt,
     images: [params.image],
+    expectJson: false,
     parseAndValidate: (raw) => {
       const cleaned = raw.trim();
-      if (!cleaned) throw new Error('OCR trả về rỗng.');
+      if (!cleaned) throw new Error(isEn ? 'OCR returned empty text.' : 'OCR trả về rỗng.');
       return cleaned;
     },
   });

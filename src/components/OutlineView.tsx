@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Lightbulb } from 'lucide-react';
 import { Branch, ThemeMode } from '../types';
 import { getMasteryStyle } from '../utils/spacedRepetition';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 import { MathText } from './MathText';
 
 interface OutlineViewProps {
   branches: Branch[];
   selectedBranchId: string | null;
   theme: ThemeMode;
+  lang?: AppLang;
   onSelectBranch: (branchId: string) => void;
 }
 
@@ -15,8 +17,10 @@ export const OutlineView: React.FC<OutlineViewProps> = ({
   branches,
   selectedBranchId,
   theme,
+  lang = 'vi',
   onSelectBranch,
 }) => {
+  const t = UI_TEXT[lang];
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const toggle = (id: string, e: React.MouseEvent) => {
@@ -27,7 +31,7 @@ export const OutlineView: React.FC<OutlineViewProps> = ({
   return (
     <div className="p-4 max-w-2xl mx-auto pb-24 md:pb-8 space-y-2.5">
       {branches.map((branch, idx) => {
-        const style = getMasteryStyle(branch.mastery, theme);
+        const style = getMasteryStyle(branch.mastery, theme, lang);
         const isSelected = branch.id === selectedBranchId;
         const isCollapsed = !!collapsed[branch.id];
 
@@ -45,7 +49,7 @@ export const OutlineView: React.FC<OutlineViewProps> = ({
               <button
                 type="button"
                 onClick={(e) => toggle(branch.id, e)}
-                aria-label={isCollapsed ? 'Mở rộng' : 'Thu gọn'}
+                aria-label={isCollapsed ? t.expandNodeAria : t.collapseNodeAria}
                 className="w-6 h-6 rounded flex items-center justify-center text-[var(--mp-muted)] hover:bg-[var(--mp-subtle)] shrink-0 mt-0.5"
               >
                 {isCollapsed ? (

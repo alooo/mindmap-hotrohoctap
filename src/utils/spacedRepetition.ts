@@ -239,7 +239,20 @@ export const MASTERY_PALETTE: Record<ThemeMode, Record<MasteryStatus, MasteryVis
   },
 };
 
-export function getMasteryStyle(mastery: number, theme: ThemeMode = 'light'): MasteryVisualStyle {
+export function getMasteryStyle(
+  mastery: number,
+  theme: ThemeMode = 'light',
+  lang: 'vi' | 'en' = 'vi'
+): MasteryVisualStyle {
   const status = getMasteryStatus(mastery);
-  return MASTERY_PALETTE[theme][status];
+  const base = MASTERY_PALETTE[theme][status];
+  if (lang === 'en') {
+    const enLabels: Record<MasteryStatus, string> = {
+      weak: 'Needs Review',
+      learning: 'Learning',
+      mastered: 'Mastered',
+    };
+    return { ...base, label: enLabels[status] };
+  }
+  return base;
 }

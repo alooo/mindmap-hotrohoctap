@@ -22,13 +22,15 @@ import {
 } from '../utils/fileProcessor';
 import { analyzeDocumentWithOpenRouter, ocrImageWithAI } from '../services/aiService';
 import { analyzeDocumentOffline } from '../services/offlineAi';
+import { batchTranslateTexts, getCachedTranslation } from '../services/translationService';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 
 interface IngestViewProps {
   activeDeck: StudyDeck;
   sampleDecks: StudyDeck[];
-  apiKey: string;
   studentGrade: number;
   isMobileLayout: boolean;
+  lang?: AppLang;
   onDeckCreated: (deck: StudyDeck) => void;
   onSelectExistingDeck: (deckId: string) => void;
   onGoToMindMap: () => void;
@@ -38,23 +40,96 @@ interface IngestViewProps {
 export const IngestView: React.FC<IngestViewProps> = ({
   activeDeck,
   sampleDecks,
-  apiKey,
   studentGrade,
   isMobileLayout,
+  lang = 'vi',
   onDeckCreated,
   onSelectExistingDeck,
   onGoToMindMap,
   onNotify,
 }) => {
+  const t = UI_TEXT[lang];
   const [titleHint, setTitleHint] = useState('');
   const [subjectHint, setSubjectHint] = useState('');
   const [rawText, setRawText] = useState('');
+  // Preserve original editor inputs & language for lossless VI <-> EN switching
+  const originalEditorRef = useRef<{
+    lang: AppLang;
+    titleHint: string;
+    subjectHint: string;
+    rawText: string;
+  }>({ lang, titleHint: '', subjectHint: '', rawText: '' });
+  const prevLangRef = useRef<AppLang>(lang);
   const [selectedFiles, setSelectedFiles] = useState<{ name: string; isScanned: boolean }[]>([]);
   const [capturedImages, setCapturedImages] = useState<ProcessedImage[]>([]);
   const [previewImage, setPreviewImage] = useState<ProcessedImage | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isOcrRunning, setIsOcrRunning] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [expandedText, setExpandedText] = useState(false);
+
+  // Sync editor inputs when user switches VI <-> EN without losing original text
+  useEffect(() => {
+    if (prevLangRef.current === lang) return;
+    prevLangRef.current = lang;
+
+    const orig = originalEditorRef.current;
+    if (!orig.titleHint && !orig.subjectHint && !orig.rawText) return;
+
+    if (lang === orig.lang) {
+      setTitleHint(orig.titleHint);
+      setSubjectHint(orig.subjectHint);
+      setRawText(orig.rawText);
+      return;
+    }
+
+    const textsToTranslate = [orig.titleHint, orig.subjectHint, orig.rawText].filter((s) =>
+      s.trim()
+    );
+    if (textsToTranslate.length === 0) return;
+
+    const applyFromCache = () => {
+      if (orig.titleHint) {
+        setTitleHint(getCachedTranslation(orig.titleHint, lang) || orig.titleHint);
+      }
+      if (orig.subjectHint) {
+        setSubjectHint(getCachedTranslation(orig.subjectHint, lang) || orig.subjectHint);
+      }
+      if (orig.rawText) {
+        setRawText(getCachedTranslation(orig.rawText, lang) || orig.rawText);
+      }
+    };
+
+    applyFromCache();
+
+    const controller = new AbortController();
+    batchTranslateTexts({
+      texts: textsToTranslate,
+      targetLang: lang,
+      signal: controller.signal,
+    }).then((res) => {
+      if (!controller.signal.aborted && res.translatedCount > 0) {
+        applyFromCache();
+      }
+    });
+
+    return () => controller.abort();
+  }, [lang]);
+
+  const updateTitleHint = (val: string) => {
+    setTitleHint(val);
+    originalEditorRef.current = { ...originalEditorRef.current, lang, titleHint: val };
+  };
+
+  const updateSubjectHint = (val: string) => {
+    setSubjectHint(val);
+    originalEditorRef.current = { ...originalEditorRef.current, lang, subjectHint: val };
+  };
+
+  const updateRawText = (val: string) => {
+    setRawText(val);
+    originalEditorRef.current = { ...originalEditorRef.current, lang, rawText: val };
+  };
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -83,7 +158,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
 
   const handleFilesAdded = async (files: File[]) => {
     if (files.length === 0) return;
-    setStatusMsg('Đang trích xuất văn bản từ tệp trên trình duyệt...');
+    setStatusMsg(t.extractingFiles);
     try {
       const { extractedText, images, scannedPdfNames } = await processUploadedFiles(files);
       const scannedSet = new Set(scannedPdfNames);
@@ -94,9 +169,11 @@ export const IngestView: React.FC<IngestViewProps> = ({
       ]);
 
       if (extractedText.trim()) {
-        setRawText((prev) =>
-          prev.trim() ? `${prev.trim()}\n\n${extractedText.trim()}` : extractedText.trim()
-        );
+        setRawText((prev) => {
+          const next = prev.trim() ? `${prev.trim()}\n\n${extractedText.trim()}` : extractedText.trim();
+          originalEditorRef.current = { ...originalEditorRef.current, lang, rawText: next };
+          return next;
+        });
       }
       if (images.length > 0) {
         setCapturedImages((prev) => [...prev, ...images]);
@@ -105,15 +182,26 @@ export const IngestView: React.FC<IngestViewProps> = ({
       if (scannedPdfNames.length > 0) {
         onNotify(
           'warning',
-          `Phát hiện PDF dạng scan (${scannedPdfNames.join(', ')}): đã tự động chuyển sang ảnh trang để gửi Gemini đọc OCR.`
+          lang === 'en'
+            ? `Detected scanned PDF (${scannedPdfNames.join(', ')}): converted pages to images for AI OCR.`
+            : `Phát hiện PDF dạng scan (${scannedPdfNames.join(', ')}): đã tự động chuyển sang ảnh trang để gửi AI đọc OCR.`
         );
       } else {
-        onNotify('success', `Đã đọc xong ${files.length} tệp. Bạn có thể kiểm tra và chỉnh sửa văn bản trước khi phân tích.`);
+        onNotify(
+          'success',
+          lang === 'en'
+            ? `Loaded ${files.length} file(s). You can review and edit the text before analyzing.`
+            : `Đã đọc xong ${files.length} tệp. Bạn có thể kiểm tra và chỉnh sửa văn bản trước khi phân tích.`
+        );
       }
     } catch (err) {
       onNotify(
         'error',
-        err instanceof Error ? err.message : 'Lỗi khi đọc tệp tải lên.'
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Error reading uploaded file.'
+            : 'Lỗi khi đọc tệp tải lên.'
       );
     } finally {
       setStatusMsg('');
@@ -128,16 +216,70 @@ export const IngestView: React.FC<IngestViewProps> = ({
       for (let i = 0; i < files.length; i++) {
         const compressed = await compressImageFile(
           files[i],
-          files[i].name || `Trang vở ${capturedImages.length + i + 1}.jpg`
+          files[i].name || `${t.pagePrefix} ${capturedImages.length + i + 1}.jpg`
         );
         newImgs.push(compressed);
       }
       setCapturedImages((prev) => [...prev, ...newImgs]);
-      onNotify('success', `Đã thêm ${newImgs.length} trang ảnh vở ghi.`);
+      onNotify(
+        'success',
+        lang === 'en'
+          ? `Added ${newImgs.length} notebook image(s).`
+          : `Đã thêm ${newImgs.length} trang ảnh vở ghi.`
+      );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Lỗi xử lý ảnh vừa chọn.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Error processing selected image.'
+            : 'Lỗi xử lý ảnh vừa chọn.'
+      );
     }
     e.target.value = '';
+  };
+
+  const handleOcrAttachedImages = async () => {
+    if (capturedImages.length === 0 || isOcrRunning) return;
+    if (!navigator.onLine) {
+      onNotify('error', t.offlineImageError);
+      return;
+    }
+    setIsOcrRunning(true);
+    setStatusMsg(t.ocrScanning);
+    try {
+      const extractedParts: string[] = [];
+      for (let i = 0; i < capturedImages.length; i++) {
+        const img = capturedImages[i];
+        setStatusMsg(
+          lang === 'en'
+            ? `Scanning OCR image ${i + 1}/${capturedImages.length}...`
+            : `Đang quét chữ (OCR) ảnh ${i + 1}/${capturedImages.length}...`
+        );
+        const ocrRes = await ocrImageWithAI({ image: img, lang });
+        extractedParts.push(ocrRes.text);
+      }
+      const joined = extractedParts.join('\n\n');
+      setRawText((prev) => {
+        const next = prev.trim() ? `${prev.trim()}\n\n${joined}` : joined;
+        originalEditorRef.current = { ...originalEditorRef.current, lang, rawText: next };
+        return next;
+      });
+      onNotify('success', t.ocrSuccess);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'OCR failed. Please try again.'
+            : 'Quét chữ (OCR) thất bại. Vui lòng thử lại.'
+      );
+    } finally {
+      setIsOcrRunning(false);
+      setStatusMsg('');
+    }
   };
 
   const runAutoCaptureAndOcr = async () => {
@@ -149,24 +291,43 @@ export const IngestView: React.FC<IngestViewProps> = ({
       stopWebcam();
 
       if (navigator.onLine) {
-        setStatusMsg('Đang quét chữ (OCR) từ ảnh vừa chụp...');
+        setStatusMsg(t.ocrScanning);
         try {
-          const ocrRes = await ocrImageWithAI({ image: img, apiKey });
-          setRawText((prev) =>
-            prev.trim() ? `${prev.trim()}\n\n${ocrRes.text}` : ocrRes.text
+          const ocrRes = await ocrImageWithAI({ image: img, lang });
+          setRawText((prev) => {
+            const next = prev.trim() ? `${prev.trim()}\n\n${ocrRes.text}` : ocrRes.text;
+            originalEditorRef.current = { ...originalEditorRef.current, lang, rawText: next };
+            return next;
+          });
+          onNotify('success', t.ocrSuccess);
+        } catch (err) {
+          onNotify(
+            'error',
+            err instanceof Error
+              ? err.message
+              : lang === 'en'
+                ? 'OCR failed for captured image.'
+                : 'Lỗi quét chữ (OCR) từ ảnh vừa chụp.'
           );
-          onNotify('success', 'Đã chụp & quét chữ vào khung nội dung.');
-        } catch {
-          onNotify('info', 'Đã lưu ảnh chụp. Bạn có thể bấm Phân tích AI trực tiếp.');
         } finally {
           setStatusMsg('');
         }
       } else {
-        onNotify('info', `Đã chụp ${img.name}.`);
+        onNotify(
+          'info',
+          lang === 'en' ? `Captured ${img.name}.` : `Đã chụp ${img.name}.`
+        );
       }
     } catch (err) {
       stopWebcam();
-      onNotify('error', err instanceof Error ? err.message : 'Lỗi chụp ảnh từ camera.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Camera capture error.'
+            : 'Lỗi chụp ảnh từ camera.'
+      );
     }
   };
 
@@ -188,19 +349,13 @@ export const IngestView: React.FC<IngestViewProps> = ({
         }, 2500);
       }, 50);
     } catch {
-      onNotify(
-        'warning',
-        'Không thể mở Camera trên thiết bị này. Hãy dùng ô Ảnh vở ghi.'
-      );
+      onNotify('warning', t.cameraErrorWarn);
     }
   };
 
   const handleAnalyze = async () => {
     if (!rawText.trim() && capturedImages.length === 0) {
-      onNotify(
-        'warning',
-        'Vui lòng tải file, chụp ảnh vở ghi, dán nội dung đề cương hoặc chọn 1 đề cương mẫu bên phải.'
-      );
+      onNotify('warning', t.ingestEmptyWarn);
       return;
     }
 
@@ -217,42 +372,40 @@ export const IngestView: React.FC<IngestViewProps> = ({
       let usedOffline = false;
 
       if (navigator.onLine) {
-        setStatusMsg('Đang phân tích bằng AI...');
+        setStatusMsg(t.analyzingStatus);
         try {
           const aiRes = await analyzeDocumentWithOpenRouter({
             titleHint,
             subjectHint,
             textContent: rawText,
             images: capturedImages,
-            apiKey,
+            lang,
           });
           result = aiRes;
           if (aiRes.usedFallback) {
-            onNotify('info', 'Đã tự động chuyển sang nguồn AI dự phòng.');
+            onNotify('info', t.fallbackAiToast);
           }
         } catch (err) {
           if (rawText.trim()) {
             usedOffline = true;
-            setStatusMsg('Các nguồn AI bận — chuyển sang AI Offline cục bộ...');
+            setStatusMsg(t.offlineFallbackStatus);
             result = analyzeDocumentOffline({
               titleHint,
               subjectHint,
               rawText,
             });
-            onNotify('info', 'Đã tự động chuyển sang nguồn AI dự phòng (Offline).');
+            onNotify('info', t.offlineFallbackToast);
           } else {
             throw err;
           }
         }
       } else {
         if (!rawText.trim() && capturedImages.length > 0) {
-          throw new Error(
-            'Thiết bị đang ngoại tuyến nên chưa thể đọc ảnh chụp. Hãy kết nối mạng hoặc gõ tóm tắt vào khung văn bản để dùng AI Offline.'
-          );
+          throw new Error(t.offlineImageError);
         }
         usedOffline = true;
-        onNotify('info', 'Đang bị mất mạng — Tự động phân tích bằng AI Offline cục bộ');
-        setStatusMsg('AI Offline đang phân tích đề cương và xây dựng sơ đồ...');
+        onNotify('info', t.offlineAnalyzeToast);
+        setStatusMsg(t.offlineAnalyzeStatus);
         result = analyzeDocumentOffline({
           titleHint,
           subjectHint,
@@ -274,6 +427,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
           ...capturedImages.map((i) => i.name),
         ],
         rawText,
+        sourceLang: lang,
         branches: result.branches,
         questions: result.questions,
         adaptiveLogs: [
@@ -283,7 +437,10 @@ export const IngestView: React.FC<IngestViewProps> = ({
             branchId: result.branches[0]?.id || 'b-1',
             branchName: result.branches[0]?.name || result.title,
             type: 'mastery_boost',
-            message: `Đã khởi tạo ${result.branches.length} nhánh kiến thức và ${result.questions.length} câu hỏi (${usedOffline ? 'AI Offline' : 'Gemini 2.5 Flash'}).`,
+            message:
+              lang === 'en'
+                ? `Initialized ${result.branches.length} knowledge branches and ${result.questions.length} questions (${usedOffline ? 'Offline AI' : 'Gemini AI'}).`
+                : `Đã khởi tạo ${result.branches.length} nhánh kiến thức và ${result.questions.length} câu hỏi (${usedOffline ? 'AI Offline' : 'Gemini AI'}).`,
           },
         ],
       };
@@ -291,11 +448,20 @@ export const IngestView: React.FC<IngestViewProps> = ({
       onDeckCreated(newDeck);
       onNotify(
         'success',
-        `Đã tạo "${newDeck.title}" gồm ${newDeck.branches.length} nhánh & ${newDeck.questions.length} câu hỏi!`
+        lang === 'en'
+          ? `Created "${newDeck.title}" with ${newDeck.branches.length} branches & ${newDeck.questions.length} questions!`
+          : `Đã tạo "${newDeck.title}" gồm ${newDeck.branches.length} nhánh & ${newDeck.questions.length} câu hỏi!`
       );
       onGoToMindMap();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Lỗi khi phân tích tài liệu.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Error analyzing material.'
+            : 'Lỗi khi phân tích tài liệu.'
+      );
     } finally {
       setIsProcessing(false);
       setStatusMsg('');
@@ -311,7 +477,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
           <div className="rounded-2xl bg-[var(--mp-card)] border border-[var(--mp-border)] p-4 md:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-[var(--mp-text)]">
-                Nạp tài liệu
+                {t.ingestTitle}
               </h2>
             </div>
 
@@ -327,7 +493,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
               >
                 <Upload className="w-5 h-5 text-[var(--mp-accent)] mb-1" />
                 <span className="text-xs font-semibold text-[var(--mp-text)]">
-                  Tải tài liệu
+                  {t.uploadDoc}
                 </span>
                 <input
                   type="file"
@@ -345,7 +511,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
               <div className="flex flex-col gap-2">
                 <label className="flex-1 min-h-[44px] px-3 py-2 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:border-[var(--mp-accent)] text-xs font-semibold text-[var(--mp-text)] flex items-center justify-center gap-1.5 cursor-pointer">
                   <Camera className="w-4 h-4 text-[var(--mp-accent)]" />
-                  <span>Ảnh vở ghi</span>
+                  <span>{t.notebookPhoto}</span>
                   <input
                     type="file"
                     multiple
@@ -364,12 +530,12 @@ export const IngestView: React.FC<IngestViewProps> = ({
                     {webcamActive ? (
                       <>
                         <VideoOff className="w-3.5 h-3.5" />
-                        Tắt camera
+                        {t.stopCamera}
                       </>
                     ) : (
                       <>
                         <Camera className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-                        Chụp
+                        {t.captureBtn}
                       </>
                     )}
                   </button>
@@ -379,7 +545,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                       onClick={startWebcam}
                       className="min-h-[40px] px-3 py-2 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] hover:bg-[var(--mp-subtle)] text-xs font-medium text-[var(--mp-accent)]"
                     >
-                      Chụp lại
+                      {t.retakeBtn}
                     </button>
                   )}
                 </div>
@@ -396,7 +562,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                   className="w-full max-h-56 object-contain rounded-lg"
                 />
                 <div className="text-center text-xs text-white/90 font-medium">
-                  Đang căn nét — tự động chụp &amp; quét chữ sau 2.5 giây...
+                  {t.autoCaptureHint}
                 </div>
               </div>
             )}
@@ -420,7 +586,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                     )}
                     <span className="max-w-[170px] truncate font-medium">{f.name}</span>
                     {f.isScanned && (
-                      <span className="text-[10px] font-bold">(PDF scan → Ảnh)</span>
+                      <span className="text-[10px] font-bold">{t.scannedPdfBadge}</span>
                     )}
                     <button
                       type="button"
@@ -428,7 +594,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                         setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
                       }
                       className="hover:text-[var(--mp-danger)] ml-0.5"
-                      aria-label={`Bỏ file ${f.name}`}
+                      aria-label={`${t.removeFileAria} ${f.name}`}
                     >
                       ×
                     </button>
@@ -437,11 +603,26 @@ export const IngestView: React.FC<IngestViewProps> = ({
               </div>
             )}
 
-            {/* Thumbnail Grid with Preview & Delete */}
+            {/* Thumbnail Grid with Preview, OCR & Delete */}
             {capturedImages.length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-[var(--mp-muted)]">
-                  Trang ảnh đính kèm ({capturedImages.length} trang — chạm để xem trước):
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[var(--mp-muted)]">
+                    {t.attachedImagesLabel} ({capturedImages.length} {t.pagesTapPreview}):
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isOcrRunning || isProcessing}
+                    onClick={handleOcrAttachedImages}
+                    className="px-2.5 py-1 rounded-lg border border-[var(--mp-accent)]/40 bg-[var(--mp-accent-soft)] text-[var(--mp-accent)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1 shrink-0"
+                  >
+                    {isOcrRunning ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <ScanLine className="w-3 h-3" />
+                    )}
+                    <span>{t.ocrBtn}</span>
+                  </button>
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                   {capturedImages.map((img, idx) => (
@@ -461,7 +642,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                         />
                         <div className="px-2 py-1 text-[10px] text-[var(--mp-muted)] truncate bg-[var(--mp-card)] flex items-center justify-between gap-1">
                           <span className="truncate">
-                            {img.fromScannedPdf ? `Scan ${idx + 1}` : `Trang ${idx + 1}`}
+                            {img.fromScannedPdf ? `${t.scanPrefix} ${idx + 1}` : `${t.pagePrefix} ${idx + 1}`}
                           </span>
                           <Eye className="w-3 h-3 shrink-0 text-[var(--mp-accent)]" />
                         </div>
@@ -471,7 +652,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                         onClick={() =>
                           setCapturedImages((prev) => prev.filter((item) => item.id !== img.id))
                         }
-                        aria-label={`Xóa ${img.name}`}
+                        aria-label={`${t.deleteItemAria} ${img.name}`}
                         className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[var(--mp-card)]/95 border border-[var(--mp-border)] text-[var(--mp-danger)] flex items-center justify-center shadow-sm hover:scale-105 transition-transform"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -486,25 +667,25 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                  Môn học
+                  {t.subjectLabel}
                 </label>
                 <input
                   type="text"
                   value={subjectHint}
-                  onChange={(e) => setSubjectHint(e.target.value)}
-                  placeholder="VD: Toán học, Vật lí, Lịch sử..."
+                  onChange={(e) => updateSubjectHint(e.target.value)}
+                  placeholder={t.subjectPlaceholder}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] text-sm text-[var(--mp-text)] focus:outline-none focus:border-[var(--mp-accent)]"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                  Tên bộ đề cương
+                  {t.deckTitleLabel}
                 </label>
                 <input
                   type="text"
                   value={titleHint}
-                  onChange={(e) => setTitleHint(e.target.value)}
-                  placeholder="Tự đặt theo tiêu đề tài liệu nếu trống"
+                  onChange={(e) => updateTitleHint(e.target.value)}
+                  placeholder={t.deckTitlePlaceholder}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] text-sm text-[var(--mp-text)] focus:outline-none focus:border-[var(--mp-accent)]"
                 />
               </div>
@@ -514,18 +695,18 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-bold text-[var(--mp-text)]">
-                  Nội dung tài liệu
+                  {t.docContentLabel}
                 </label>
                 <div className="flex items-center gap-2.5 text-[11px] text-[var(--mp-muted)]">
                   <span>
-                    {wordCount} từ • {charCount} ký tự
+                    {wordCount} {t.words} • {charCount} {t.chars}
                   </span>
                   <button
                     type="button"
                     onClick={() => setExpandedText((v) => !v)}
                     className="text-[var(--mp-accent)] hover:underline font-medium"
                   >
-                    {expandedText ? 'Thu gọn' : 'Mở rộng khung'}
+                    {expandedText ? t.collapse : t.expand}
                   </button>
                   {(rawText || capturedImages.length > 0 || selectedFiles.length > 0) && (
                     <button
@@ -534,12 +715,13 @@ export const IngestView: React.FC<IngestViewProps> = ({
                         setRawText('');
                         setTitleHint('');
                         setSubjectHint('');
+                        originalEditorRef.current = { lang, titleHint: '', subjectHint: '', rawText: '' };
                         setSelectedFiles([]);
                         setCapturedImages([]);
                       }}
                       className="text-[var(--mp-danger)] hover:underline font-medium"
                     >
-                      Xóa trắng
+                      {t.clearText}
                     </button>
                   )}
                 </div>
@@ -547,8 +729,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
               <textarea
                 rows={expandedText ? 16 : 9}
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
-                placeholder="Dán hoặc chỉnh sửa nội dung..."
+                onChange={(e) => updateRawText(e.target.value)}
+                placeholder={t.docContentPlaceholder}
                 className="w-full p-3.5 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] text-sm text-[var(--mp-text)] leading-relaxed focus:outline-none focus:border-[var(--mp-accent)]"
               />
             </div>
@@ -571,12 +753,12 @@ export const IngestView: React.FC<IngestViewProps> = ({
                 {isProcessing ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Đang phân tích...
+                    {t.analyzing}
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    Phân tích AI
+                    {t.analyzeAi}
                   </>
                 )}
               </button>
@@ -585,7 +767,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                 onClick={onGoToMindMap}
                 className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-card)] text-sm font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] flex items-center justify-center gap-1.5"
               >
-                <span>Mở Sơ đồ hiện tại</span>
+                <span>{t.openCurrentMap}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -598,7 +780,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-[var(--mp-accent)]" />
               <h2 className="text-sm font-bold text-[var(--mp-text)]">
-                Đề cương mẫu
+                {t.sampleDecksTitle}
               </h2>
             </div>
 
@@ -620,13 +802,13 @@ export const IngestView: React.FC<IngestViewProps> = ({
                           {sample.title}
                         </div>
                         <div className="text-[11px] text-[var(--mp-muted)] mt-0.5">
-                          {sample.branches.length} nhánh • {sample.questions.length} câu hỏi •{' '}
+                          {sample.branches.length} {t.branchesUnit} • {sample.questions.length} {t.questionsUnit} •{' '}
                           {sample.subject}
                         </div>
                       </div>
                       {isCurrent && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] shrink-0">
-                          Đang mở
+                          {t.activeBadge}
                         </span>
                       )}
                     </div>
@@ -640,19 +822,19 @@ export const IngestView: React.FC<IngestViewProps> = ({
                         }}
                         className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-[11px] font-semibold hover:bg-[var(--mp-accent-hover)]"
                       >
-                        Mở Sơ đồ &amp; 12 câu hỏi
+                        {t.openMapQuiz}
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          setTitleHint(sample.title);
-                          setSubjectHint(sample.subject);
-                          setRawText(sample.rawText || '');
-                          onNotify('info', `Đã nạp văn bản "${sample.subject}" vào khung chỉnh sửa.`);
+                          updateTitleHint(sample.title);
+                          updateSubjectHint(sample.subject);
+                          updateRawText(sample.rawText || '');
+                          onNotify('info', `${t.loadedSampleToast}: "${sample.subject}".`);
                         }}
                         className="min-h-[34px] px-2.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-card)] text-[11px] font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)]"
                       >
-                        Nạp vào khung text
+                        {t.loadToText}
                       </button>
                     </div>
                   </div>
@@ -680,7 +862,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewImage(null)}
-                aria-label="Đóng xem trước"
+                aria-label={t.closePreview}
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--mp-muted)] hover:bg-[var(--mp-subtle)]"
               >
                 <X className="w-4 h-4" />

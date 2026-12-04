@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import { Branch, ConfirmDialogState, ThemeMode } from '../types';
 import { getMasteryStyle } from '../utils/spacedRepetition';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 import { MathText } from './MathText';
 
 interface NodeDrawerProps {
   branch: Branch;
   theme: ThemeMode;
+  lang?: AppLang;
   isMobileLayout: boolean;
   canDelete: boolean;
   onClose: () => void;
@@ -30,6 +32,7 @@ interface NodeDrawerProps {
 export const NodeDrawer: React.FC<NodeDrawerProps> = ({
   branch,
   theme,
+  lang = 'vi',
   isMobileLayout,
   canDelete,
   onClose,
@@ -39,13 +42,14 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
   onStartQuizForBranch,
   onNotify,
 }) => {
+  const t = UI_TEXT[lang];
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(branch.name);
   const [editSummary, setEditSummary] = useState(branch.summary);
   const [editKeyPointsText, setEditKeyPointsText] = useState(branch.keyPoints.join('\n'));
   const [editTip, setEditTip] = useState(branch.tip);
 
-  const style = getMasteryStyle(branch.mastery, theme);
+  const style = getMasteryStyle(branch.mastery, theme, lang);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +95,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng chi tiết nhánh"
+          aria-label={t.closeBranchAria}
           className="w-8 h-8 flex items-center justify-center rounded-md text-[var(--mp-muted)] hover:bg-[var(--mp-subtle)]"
         >
           <X className="w-4 h-4" />
@@ -110,12 +114,12 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
                   {branch.nextReviewDays === 0
-                    ? 'Cần ôn Hôm nay'
-                    : `Ôn lại sau ${branch.nextReviewDays} ngày`}
+                    ? t.dueTodayLabel
+                    : `${t.reviewInPrefix} ${branch.nextReviewDays} ${t.daysLater}`}
                 </span>
                 {branch.compressedByExam && (
                   <span className="px-2 py-0.5 rounded bg-[var(--mp-warn-soft)] text-[var(--mp-warn)] text-[10px] font-semibold">
-                    Đã nén lịch theo ngày thi
+                    {t.compressedBadge}
                   </span>
                 )}
               </div>
@@ -125,21 +129,21 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             <div className="p-3.5 rounded-xl bg-[var(--mp-bg)] border border-[var(--mp-border)]">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mp-muted)]">
-                  Tóm tắt trọng tâm
+                  {t.summaryHeading}
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     const text = `${branch.name}\n${branch.summary}\n- ${branch.keyPoints.join('\n- ')}`;
                     navigator.clipboard?.writeText(text).then(
-                      () => onNotify('success', 'Đã sao chép tóm tắt nhánh.'),
-                      () => onNotify('warning', 'Không thể truy cập clipboard.')
+                      () => onNotify('success', t.copiedBranchToast),
+                      () => onNotify('warning', t.clipboardErrorToast)
                     );
                   }}
                   className="text-[11px] font-medium text-[var(--mp-muted)] hover:text-[var(--mp-text)] inline-flex items-center gap-1"
                 >
                   <Copy className="w-3 h-3" />
-                  Sao chép
+                  {t.copy}
                 </button>
               </div>
               <p className="text-sm text-[var(--mp-text)] leading-relaxed">
@@ -150,7 +154,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             {/* Key Points */}
             <div className="space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mp-muted)]">
-                Ý cốt lõi ({branch.keyPoints.length})
+                {t.keyPointsHeading} ({branch.keyPoints.length})
               </div>
               <ul className="space-y-2">
                 {branch.keyPoints.map((kp, i) => (
@@ -172,7 +176,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
               <div className="p-3.5 rounded-xl bg-[var(--mp-warn-soft)] border border-[var(--mp-warn)]/30">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--mp-warn)] mb-1">
                   <Lightbulb className="w-4 h-4 shrink-0" />
-                  <span>Mẹo nhớ nhanh</span>
+                  <span>{t.tipHeading}</span>
                 </div>
                 <p className="text-xs text-[var(--mp-text)] leading-relaxed">
                   <MathText text={branch.tip} />
@@ -185,7 +189,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
               <div className="p-3 rounded-lg border border-[var(--mp-border)] border-l-2 border-l-[var(--mp-accent)] text-xs text-[var(--mp-muted)] italic">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--mp-accent)] not-italic mb-1">
                   <BookMarked className="w-3.5 h-3.5" />
-                  <span>Trích dẫn tài liệu</span>
+                  <span>{t.quoteHeading}</span>
                 </div>
                 “<MathText text={branch.sourceQuote} />”
               </div>
@@ -198,7 +202,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
               className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] font-semibold text-sm hover:bg-[var(--mp-accent-hover)] transition-colors flex items-center justify-center gap-2"
             >
               <Target className="w-4 h-4" />
-              <span>Luyện nhánh này</span>
+              <span>{t.practiceBranch}</span>
             </button>
 
             {/* Secondary Edit / Delete */}
@@ -209,16 +213,19 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
                 className="flex-1 min-h-[40px] px-3 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] text-xs font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] flex items-center justify-center gap-1.5"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                Chỉnh sửa nhánh
+                {t.editBranch}
               </button>
               {canDelete && (
                 <button
                   type="button"
                   onClick={() =>
                     onRequestConfirm({
-                      title: 'Xóa nhánh kiến thức?',
-                      message: `Bạn có chắc muốn xóa nhánh "${branch.name}" và các câu hỏi gắn với nhánh này? Thao tác không thể hoàn tác.`,
-                      confirmLabel: 'Xóa nhánh',
+                      title: t.deleteBranchTitle,
+                      message:
+                        lang === 'en'
+                          ? `Are you sure you want to delete "${branch.name}" and its linked questions? This cannot be undone.`
+                          : `Bạn có chắc muốn xóa nhánh "${branch.name}" và các câu hỏi gắn với nhánh này? Thao tác không thể hoàn tác.`,
+                      confirmLabel: t.deleteBranchConfirm,
                       danger: true,
                       onConfirm: () => onDeleteBranch(branch.id),
                     })
@@ -226,17 +233,17 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
                   className="min-h-[40px] px-3 rounded-lg border border-[var(--mp-danger)]/30 bg-[var(--mp-danger-soft)] text-xs font-medium text-[var(--mp-danger)] flex items-center justify-center gap-1.5"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Xóa
+                  {t.delete}
                 </button>
               )}
             </div>
           </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-3.5">
-            <h3 className="text-sm font-bold text-[var(--mp-text)]">Chỉnh sửa nhánh kiến thức</h3>
+            <h3 className="text-sm font-bold text-[var(--mp-text)]">{t.editBranchTitle}</h3>
             <div>
               <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                Tên nhánh
+                {t.branchNameLabel}
               </label>
               <input
                 type="text"
@@ -248,7 +255,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                Tóm tắt (hỗ trợ $LaTeX$)
+                {t.summaryLatexLabel}
               </label>
               <textarea
                 rows={2}
@@ -259,7 +266,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                Các ý cốt lõi (mỗi dòng 1 ý)
+                {t.keyPointsPerLineLabel}
               </label>
               <textarea
                 rows={4}
@@ -270,7 +277,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--mp-muted)] mb-1">
-                Mẹo nhớ nhanh
+                {t.tipHeading}
               </label>
               <textarea
                 rows={2}
@@ -284,14 +291,14 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
                 type="submit"
                 className="flex-1 min-h-[42px] rounded-lg bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-xs font-semibold hover:bg-[var(--mp-accent-hover)]"
               >
-                Lưu thay đổi
+                {t.saveChanges}
               </button>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
                 className="px-4 min-h-[42px] rounded-lg border border-[var(--mp-border)] text-xs font-medium text-[var(--mp-muted)]"
               >
-                Hủy
+                {t.cancel}
               </button>
             </div>
           </form>

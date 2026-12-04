@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Pause, RotateCcw, Award, Bell, BellOff } from 'lucide-react';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 
 interface PomodoroWidgetProps {
   xp: number;
   avgMastery: number;
+  lang?: AppLang;
   onCompleteSession: () => void;
   onLevelUp?: (newLevel: number) => void;
 }
@@ -66,9 +68,11 @@ function playPomodoroChime(
 export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   xp,
   avgMastery,
+  lang = 'vi',
   onCompleteSession,
   onLevelUp,
 }) => {
+  const t = UI_TEXT[lang];
   const [mode, setMode] = useState<'focus' | 'break'>('focus');
   const [secondsLeft, setSecondsLeft] = useState(FOCUS_SECONDS);
   const [running, setRunning] = useState(false);
@@ -173,7 +177,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
       {/* Mastery & XP Summary Card */}
       <div className="p-2.5 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-bg)] space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-[var(--mp-muted)]">Độ vững</span>
+          <span className="font-semibold text-[var(--mp-muted)]">{t.masteryLabel}</span>
           <span className="font-bold text-[var(--mp-accent)]">{avgMastery}%</span>
         </div>
         <div className="w-full h-1.5 rounded-full bg-[var(--mp-subtle)] overflow-hidden">
@@ -185,7 +189,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
         <div className="pt-1 space-y-1 relative">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[var(--mp-muted)]">
-              Tích lũy <strong className="text-[var(--mp-text)]">Cấp {currentLevel}</strong>
+              {t.xpLabel} <strong className="text-[var(--mp-text)]">{t.levelPrefix} {currentLevel}</strong>
             </span>
             <span className="inline-flex items-center gap-1 font-bold text-[var(--mp-accent)] tabular-nums">
               <Award className="w-3.5 h-3.5" />
@@ -225,8 +229,8 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
           <button
             type="button"
             onClick={() => setSoundEnabled((s) => !s)}
-            aria-label={soundEnabled ? 'Tắt chuông báo' : 'Bật chuông báo'}
-            title={soundEnabled ? 'Đang bật chuông báo' : 'Đang tắt chuông báo'}
+            aria-label={soundEnabled ? t.muteBell : t.unmuteBell}
+            title={soundEnabled ? t.bellOn : t.bellOff}
             className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--mp-muted)] hover:text-[var(--mp-text)] hover:bg-[var(--mp-subtle)]"
           >
             {soundEnabled ? (
@@ -247,7 +251,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
                 : 'text-[var(--mp-muted)]'
             }`}
           >
-            Học 25p
+            {t.focus25}
           </button>
           <button
             type="button"
@@ -258,7 +262,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
                 : 'text-[var(--mp-muted)]'
             }`}
           >
-            Nghỉ 5p
+            {t.break5}
           </button>
         </div>
 
@@ -275,12 +279,12 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
             className="flex-1 min-h-[34px] rounded-lg bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-xs font-medium hover:bg-[var(--mp-accent-hover)] flex items-center justify-center gap-1"
           >
             {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{running ? 'Tạm dừng' : 'Bắt đầu'}</span>
+            <span>{running ? t.pause : t.start}</span>
           </button>
           <button
             type="button"
             onClick={resetTimer}
-            aria-label="Đặt lại đồng hồ"
+            aria-label={t.resetTimer}
             className="w-8 min-h-[34px] rounded-lg border border-[var(--mp-border)] bg-[var(--mp-card)] text-[var(--mp-muted)] hover:text-[var(--mp-text)] flex items-center justify-center"
           >
             <RotateCcw className="w-3.5 h-3.5" />

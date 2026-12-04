@@ -15,12 +15,14 @@ import { Maximize2, Printer, ArrowRightLeft, ArrowUpDown, Layers, ImageDown } fr
 import { Branch, StudyDeck, ThemeMode } from '../types';
 import { getMasteryStyle } from '../utils/spacedRepetition';
 import { exportMindmapToPng } from '../utils/exporters';
+import { AppLang, UI_TEXT } from '../utils/i18n';
 import { MathText } from './MathText';
 
 interface MindMapFlowProps {
   deck: StudyDeck;
   selectedBranchId: string | null;
   theme: ThemeMode;
+  lang?: AppLang;
   onSelectBranch: (branchId: string) => void;
 }
 
@@ -35,6 +37,7 @@ type MindNodeData =
       avgMastery: number;
       direction: LayoutDirection;
       theme: ThemeMode;
+      lang: AppLang;
     }
   | {
       kind: 'branch';
@@ -42,6 +45,7 @@ type MindNodeData =
       isSelected: boolean;
       direction: LayoutDirection;
       theme: ThemeMode;
+      lang: AppLang;
     }
   | {
       kind: 'keypoint';
@@ -59,6 +63,7 @@ const StudyFlowNode: React.FC<NodeProps<CustomFlowNode>> = ({ data }) => {
   const sourcePos = isLR ? Position.Right : Position.Bottom;
 
   if (data.kind === 'root') {
+    const t = UI_TEXT[data.lang];
     const rootBg = data.theme === 'dark' ? '#245843' : '#226b4f';
     return (
       <div
@@ -66,7 +71,7 @@ const StudyFlowNode: React.FC<NodeProps<CustomFlowNode>> = ({ data }) => {
         className="w-[240px] px-4 py-3 rounded-2xl text-white shadow-md border border-white/15 select-none"
       >
         <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75">
-          {data.subject} • {data.branchCount} nhánh
+          {data.subject} • {data.branchCount} {t.branchesUnit}
         </div>
         <div className="font-bold text-sm leading-snug mt-0.5 line-clamp-2">
           <MathText text={data.title} />
@@ -107,8 +112,9 @@ const StudyFlowNode: React.FC<NodeProps<CustomFlowNode>> = ({ data }) => {
     );
   }
 
-  const { branch, isSelected, theme } = data;
-  const style = getMasteryStyle(branch.mastery, theme);
+  const { branch, isSelected, theme, lang } = data;
+  const t = UI_TEXT[lang];
+  const style = getMasteryStyle(branch.mastery, theme, lang);
 
   return (
     <div
@@ -147,7 +153,9 @@ const StudyFlowNode: React.FC<NodeProps<CustomFlowNode>> = ({ data }) => {
           />
           {style.label}
         </span>
-        <span className="text-[var(--mp-muted)]">{branch.keyPoints.length} ý cốt lõi</span>
+        <span className="text-[var(--mp-muted)]">
+          {branch.keyPoints.length} {t.keyPointsUnit}
+        </span>
       </div>
       <Handle
         type="source"
@@ -167,7 +175,8 @@ function buildDagreLayout(
   selectedBranchId: string | null,
   direction: LayoutDirection,
   showKeyPoints: boolean,
-  theme: ThemeMode
+  theme: ThemeMode,
+  lang: AppLang
 ): { nodes: CustomFlowNode[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
@@ -197,6 +206,7 @@ function buildDagreLayout(
         avgMastery,
         direction,
         theme,
+        lang,
       },
     },
   ];
@@ -205,7 +215,7 @@ function buildDagreLayout(
   const edges: Edge[] = [];
 
   deck.branches.forEach((branch) => {
-    const bStyle = getMasteryStyle(branch.mastery, theme);
+    const bStyle = getMasteryStyle(branch.mastery, theme, lang);
     rawItems.push({
       id: branch.id,
       width: 250,
@@ -216,6 +226,7 @@ function buildDagreLayout(
         isSelected: branch.id === selectedBranchId,
         direction,
         theme,
+        lang,
       },
     });
     edges.push({
@@ -281,8 +292,10 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
   deck,
   selectedBranchId,
   theme,
+  lang = 'vi',
   onSelectBranch,
 }) => {
+  const t = UI_TEXT[lang];
   const [direction, setDirection] = useState<LayoutDirection>('LR');
   const [showKeyPoints, setShowKeyPoints] = useState<boolean>(false);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance<CustomFlowNode, Edge> | null>(
@@ -290,8 +303,8 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
   );
 
   const layout = useMemo(
-    () => buildDagreLayout(deck, selectedBranchId, direction, showKeyPoints, theme),
-    [deck, selectedBranchId, direction, showKeyPoints, theme]
+    () => buildDagreLayout(deck, selectedBranchId, direction, showKeyPoints, theme, lang),
+    [deck, selectedBranchId, direction, showKeyPoints, theme, lang]
   );
 
   const handleFitView = useCallback(() => {
@@ -309,15 +322,15 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
         <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--mp-muted)]">
           <span className="flex items-center gap-1.5 font-medium">
             <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626]" />
-            &lt;55% Cần củng cố
+            {t.needReview}
           </span>
           <span className="flex items-center gap-1.5 font-medium">
             <span className="w-2.5 h-2.5 rounded-full bg-[#d97706]" />
-            55–79% Đang nhớ
+            {t.learning}
           </span>
           <span className="flex items-center gap-1.5 font-medium">
             <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a]" />
-            ≥80% Đã vững
+            {t.solid}
           </span>
         </div>
 
@@ -332,24 +345,24 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>{showKeyPoints ? 'Ẩn ý con' : 'Hiện ý con'}</span>
+            <span>{showKeyPoints ? t.hideSub : t.showSub}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setDirection((d) => (d === 'LR' ? 'TB' : 'LR'))}
             className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] text-[11px] font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] flex items-center gap-1"
-            title="Đổi hướng sơ đồ"
+            title={t.toggleDirectionTitle}
           >
             {direction === 'LR' ? (
               <>
                 <ArrowRightLeft className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-                <span className="hidden sm:inline">Ngang</span>
+                <span className="hidden sm:inline">{t.horizontal}</span>
               </>
             ) : (
               <>
                 <ArrowUpDown className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-                <span className="hidden sm:inline">Dọc</span>
+                <span className="hidden sm:inline">{t.vertical}</span>
               </>
             )}
           </button>
@@ -358,10 +371,10 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
             type="button"
             onClick={handleFitView}
             className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] text-[11px] font-medium text-[var(--mp-text)] hover:bg-[var(--mp-subtle)] flex items-center gap-1"
-            title="Căn giữa toàn sơ đồ"
+            title={t.fitViewTitle}
           >
             <Maximize2 className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-            <span className="hidden sm:inline">Fit View</span>
+            <span className="hidden sm:inline">{t.fitViewLabel}</span>
           </button>
 
           <button
@@ -370,7 +383,7 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
             className="px-2.5 py-1.5 rounded-lg border border-[var(--mp-border)] bg-[var(--mp-bg)] text-[var(--mp-text)] text-[11px] font-semibold hover:bg-[var(--mp-subtle)] flex items-center gap-1"
           >
             <ImageDown className="w-3.5 h-3.5 text-[var(--mp-accent)]" />
-            <span>Tải ảnh PNG</span>
+            <span>{t.exportPng}</span>
           </button>
 
           <button
@@ -379,7 +392,7 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
             className="px-2.5 py-1.5 rounded-lg bg-[var(--mp-accent)] text-[var(--mp-accent-fg)] text-[11px] font-semibold hover:bg-[var(--mp-accent-hover)] flex items-center gap-1"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>In / Lưu PDF</span>
+            <span>{t.printPdf}</span>
           </button>
         </div>
       </div>
@@ -422,7 +435,7 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
           </div>
           <h1 className="text-xl font-bold mt-1">{deck.title}</h1>
           <div className="text-xs text-gray-600 mt-1">
-            Ngày thi mục tiêu: {deck.examDate} • Tổng {deck.branches.length} nhánh kiến thức
+            {t.printTargetDate}: {deck.examDate} • {t.printTotalBranches} {deck.branches.length} {t.printBranchesSuffix}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-4">
@@ -443,7 +456,7 @@ export const MindMapFlow: React.FC<MindMapFlowProps> = ({
               </ul>
               {b.tip && (
                 <div className="text-[11px] italic text-gray-700 pt-1">
-                  Mẹo: <MathText text={b.tip} />
+                  {t.printTipPrefix} <MathText text={b.tip} />
                 </div>
               )}
             </div>

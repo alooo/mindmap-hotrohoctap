@@ -67,6 +67,7 @@ export interface StudyDeck {
   updatedAt: string;
   sourceFiles: string[];
   rawText?: string;
+  sourceLang?: 'vi' | 'en';
   branches: Branch[];
   questions: QuizQuestion[];
   adaptiveLogs: AdaptiveLogEntry[];
@@ -77,7 +78,7 @@ export interface ProcessedImage {
   name: string;
   dataUrl: string;
   base64: string;
-  mimeType: 'image/jpeg';
+  mimeType: string;
   fromScannedPdf?: boolean;
 }
 
